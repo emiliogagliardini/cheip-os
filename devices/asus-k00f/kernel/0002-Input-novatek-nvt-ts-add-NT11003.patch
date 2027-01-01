@@ -1,54 +1,122 @@
 Input: novatek-nvt-ts - add NT11003
 
-What: accept the chip id of the NT11003, without checking the wake type.
-Why: it is the touch controller of the Asus K00F. The Asus driver uses the
-same registers and the same 6 byte touch format.
-How tested: not tested yet; the wake type of the chip is not known.
+What: support the NT11003, which reports up to 10 touches without finger ids
+and in its own range (2816x1728) instead of pixels.
+Why: it is the touch controller of the Asus K00F.
+How tested: the parameters and the data format were read from a K00F (the four
+corners and up to three fingers are right); this code is not tested yet.
 
 diff --git a/drivers/input/touchscreen/novatek-nvt-ts.c b/drivers/input/touchscreen/novatek-nvt-ts.c
-index 44b58e0..749d6c0 100644
+index 44b58e0..bcffe34 100644
 --- a/drivers/input/touchscreen/novatek-nvt-ts.c
 +++ b/drivers/input/touchscreen/novatek-nvt-ts.c
-@@ -34,6 +34,9 @@
- #define NVT_TS_MAX_TOUCHES		10
- #define NVT_TS_MAX_SIZE			4096
+@@ -51,6 +51,9 @@ static const int nvt_ts_irq_type[4] = {
+ struct nvt_ts_i2c_chip_data {
+ 	u8 wake_type;
+ 	u8 chip_id;
++	/* No finger ids: coordinates only, in this range instead of pixels */
++	u16 raw_width;
++	u16 raw_height;
+ };
  
-+/* The wake type is not known: accept any */
-+#define NVT_TS_WAKE_TYPE_ANY		0xff
+ struct nvt_ts_data {
+@@ -60,6 +63,7 @@ struct nvt_ts_data {
+ 	struct regulator_bulk_data regulators[2];
+ 	struct touchscreen_properties prop;
+ 	int max_touches;
++	bool no_ids;
+ 	u8 buf[NVT_TS_TOUCH_SIZE * NVT_TS_MAX_TOUCHES];
+ };
+ 
+@@ -89,6 +93,38 @@ static int nvt_ts_read_data(struct i2c_client *client, u8 reg, u8 *data, int cou
+ 	return 0;
+ }
+ 
++/* An unused entry is filled with 0xff, byte 0 is always 0 */
++static void nvt_ts_report_no_ids(struct nvt_ts_data *data)
++{
++	struct input_mt_pos pos[NVT_TS_MAX_TOUCHES];
++	int slots[NVT_TS_MAX_TOUCHES];
++	int i, count = 0;
 +
- #define NVT_TS_TOUCH_INVALID		0xff
- #define NVT_TS_TOUCH_SLOT_SHIFT		3
- #define NVT_TS_TOUCH_TYPE_MASK		GENMASK(2, 0)
-@@ -261,13 +264,15 @@ static int nvt_ts_probe(struct i2c_client *client)
- 	if (width > NVT_TS_MAX_SIZE || height >= NVT_TS_MAX_SIZE ||
- 	    data->max_touches > NVT_TS_MAX_TOUCHES ||
- 	    irq_type >= ARRAY_SIZE(nvt_ts_irq_type) ||
--	    data->buf[NVT_TS_PARAMS_WAKE_TYPE] != chip->wake_type ||
-+	    (chip->wake_type != NVT_TS_WAKE_TYPE_ANY &&
-+	     data->buf[NVT_TS_PARAMS_WAKE_TYPE] != chip->wake_type) ||
- 	    data->buf[NVT_TS_PARAMS_CHIP_ID] != chip->chip_id) {
- 		dev_err(dev, "Unsupported touchscreen parameters: %*ph\n",
- 			NVT_TS_PARAMS_SIZE, data->buf);
++	for (i = 0; i < data->max_touches; i++) {
++		u8 *touch = &data->buf[i * NVT_TS_TOUCH_SIZE];
++
++		if (touch[1] == NVT_TS_TOUCH_INVALID &&
++		    touch[3] == NVT_TS_TOUCH_INVALID)
++			continue;
++
++		touchscreen_set_mt_pos(&pos[count++], &data->prop,
++				       (touch[1] << 4) | (touch[3] >> 4),
++				       (touch[2] << 4) | (touch[3] & 0x0f));
++	}
++
++	input_mt_assign_slots(data->input, slots, pos, count, 0);
++
++	for (i = 0; i < count; i++) {
++		input_mt_slot(data->input, slots[i]);
++		input_mt_report_slot_state(data->input, MT_TOOL_FINGER, true);
++		input_report_abs(data->input, ABS_MT_POSITION_X, pos[i].x);
++		input_report_abs(data->input, ABS_MT_POSITION_Y, pos[i].y);
++	}
++
++	input_mt_sync_frame(data->input);
++	input_sync(data->input);
++}
++
+ static irqreturn_t nvt_ts_irq(int irq, void *dev_id)
+ {
+ 	struct nvt_ts_data *data = dev_id;
+@@ -102,6 +138,11 @@ static irqreturn_t nvt_ts_irq(int irq, void *dev_id)
+ 	if (error)
+ 		return IRQ_HANDLED;
+ 
++	if (data->no_ids) {
++		nvt_ts_report_no_ids(data);
++		return IRQ_HANDLED;
++	}
++
+ 	for (i = 0; i < data->max_touches; i++) {
+ 		touch = &data->buf[i * NVT_TS_TOUCH_SIZE];
+ 
+@@ -268,6 +309,12 @@ static int nvt_ts_probe(struct i2c_client *client)
  		return -EIO;
  	}
  
-+	dev_dbg(dev, "Parameters: %*ph\n", NVT_TS_PARAMS_SIZE, data->buf);
++	if (chip->raw_width) {
++		data->no_ids = true;
++		width = chip->raw_width;
++		height = chip->raw_height;
++	}
++
  	dev_dbg(dev, "Detected %dx%d touchscreen with %d max touches\n",
  		width, height, data->max_touches);
  
-@@ -313,6 +318,11 @@ static int nvt_ts_probe(struct i2c_client *client)
+@@ -288,7 +335,8 @@ static int nvt_ts_probe(struct i2c_client *client)
+ 	touchscreen_parse_properties(input, true, &data->prop);
+ 
+ 	error = input_mt_init_slots(input, data->max_touches,
+-				    INPUT_MT_DIRECT | INPUT_MT_DROP_UNUSED);
++				    INPUT_MT_DIRECT | INPUT_MT_DROP_UNUSED |
++				    (data->no_ids ? INPUT_MT_TRACK : 0));
+ 	if (error)
+ 		return error;
+ 
+@@ -313,6 +361,13 @@ static int nvt_ts_probe(struct i2c_client *client)
  	return 0;
  }
  
 +static const struct nvt_ts_i2c_chip_data nvt_nt11003_ts_data = {
-+	.wake_type = NVT_TS_WAKE_TYPE_ANY,
++	.wake_type = 0x05,
 +	.chip_id = 0x03,
++	.raw_width = 2816,
++	.raw_height = 1728,
 +};
 +
  static const struct nvt_ts_i2c_chip_data nvt_nt11205_ts_data = {
  	.wake_type = 0x05,
  	.chip_id = 0x05,
-@@ -324,6 +334,7 @@ static const struct nvt_ts_i2c_chip_data nvt_nt36672a_ts_data = {
+@@ -324,6 +379,7 @@ static const struct nvt_ts_i2c_chip_data nvt_nt36672a_ts_data = {
  };
  
  static const struct of_device_id nvt_ts_of_match[] = {

@@ -4,7 +4,7 @@ What: device tree for the first boot: PMIC, display, microSD, USB gadget,
 volume keys, cover switch, touchscreen and Wi-Fi slot.
 Why: Linux has no description of this tablet.
 How tested: display, microSD (reading), USB gadget and volume
-keys work on a K00F; touchscreen and Wi-Fi are not tested yet.
+keys work on a K00F; the Wi-Fi chip does not answer yet.
 Pins, I2C addresses and the display I/O voltage were compared with the stock kernel (WW 3.11.0.100) of a K00F.
 
 diff --git a/arch/arm/boot/dts/rockchip/Makefile b/arch/arm/boot/dts/rockchip/Makefile
@@ -21,10 +21,10 @@ index 716f554..4c596c3 100644
  	rk3188-radxarock.dtb \
 diff --git a/arch/arm/boot/dts/rockchip/rk3188-asus-k00f.dts b/arch/arm/boot/dts/rockchip/rk3188-asus-k00f.dts
 new file mode 100644
-index 0000000..2ab6359
+index 0000000..455a3ad
 --- /dev/null
 +++ b/arch/arm/boot/dts/rockchip/rk3188-asus-k00f.dts
-@@ -0,0 +1,483 @@
+@@ -0,0 +1,497 @@
 +// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 +/*
 + * Asus MeMO Pad 10 (ME102A, K00F), board revision "SR2"
@@ -385,6 +385,8 @@ index 0000000..2ab6359
 +};
 +
 +&io_domains {
++	/* 1.8 V for the Wi-Fi pins too, like the stock kernel */
++	ap0-supply = <&vcc18_soc>;
 +	/* the stock kernel sets the 1.8 V bit for the display pins */
 +	lcdc0-supply = <&vcc18_soc>;
 +	status = "okay";
@@ -412,7 +414,7 @@ index 0000000..2ab6359
 +	no-sd;
 +	non-removable;
 +	pinctrl-names = "default";
-+	pinctrl-0 = <&sd1_clk>, <&sd1_cmd>, <&sd1_bus4>;
++	pinctrl-0 = <&sd1_clk>, <&sdio_cmd>, <&sdio_bus4>;
 +	vmmc-supply = <&vcc33_wl>;
 +	status = "okay";
 +};
@@ -471,6 +473,18 @@ index 0000000..2ab6359
 +	};
 +
 +	wifi {
++		/* no pull-ups on the board */
++		sdio_cmd: sdio-cmd {
++			rockchip,pins = <3 RK_PC0 1 &pcfg_pull_up>;
++		};
++
++		sdio_bus4: sdio-bus4 {
++			rockchip,pins = <3 RK_PC1 1 &pcfg_pull_up>,
++					<3 RK_PC2 1 &pcfg_pull_up>,
++					<3 RK_PC3 1 &pcfg_pull_up>,
++					<3 RK_PC4 1 &pcfg_pull_up>;
++		};
++
 +		wifi_pwr: wifi-pwr {
 +			rockchip,pins = <3 RK_PD0 RK_FUNC_GPIO &pcfg_pull_none>;
 +		};
