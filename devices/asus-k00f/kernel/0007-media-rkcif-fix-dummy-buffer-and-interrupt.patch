@@ -1,0 +1,55 @@
+media: rkcif: fix the dropped frames and the second interrupt
+
+What: give the dummy buffer a chroma address, and acknowledge the post frame end
+interrupt.
+Why: with NV12 in one plane the dummy buffer kept a chroma address of 0, so each
+dropped frame was partly written to physical address 0, which is not memory on
+the RK3188. The post frame end interrupt is enabled but was never acknowledged.
+How tested: not yet.
+
+diff --git a/drivers/media/platform/rockchip/rkcif/rkcif-capture-dvp.c b/drivers/media/platform/rockchip/rkcif/rkcif-capture-dvp.c
+index f551b5a..f316cbe 100644
+--- a/drivers/media/platform/rockchip/rkcif/rkcif-capture-dvp.c
++++ b/drivers/media/platform/rockchip/rkcif/rkcif-capture-dvp.c
+@@ -799,6 +799,12 @@ irqreturn_t rkcif_dvp_isr(int irq, void *ctx)
+ 	lastline = RKCIF_FETCH_Y(rkcif_dvp_read(rkcif, RKCIF_DVP_LAST_LINE));
+ 	lastpix = RKCIF_FETCH_Y(rkcif_dvp_read(rkcif, RKCIF_DVP_LAST_PIX));
+ 
++	if (intstat & RKCIF_INTSTAT_PST_INF_FRAME_END) {
++		rkcif_dvp_write(rkcif, RKCIF_DVP_INTSTAT,
++				RKCIF_INTSTAT_PST_INF_FRAME_END_CLR);
++		ret = IRQ_HANDLED;
++	}
++
+ 	if (intstat & RKCIF_INTSTAT_FRAME_END) {
+ 		rkcif_dvp_write(rkcif, RKCIF_DVP_INTSTAT,
+ 				RKCIF_INTSTAT_FRAME_END_CLR |
+diff --git a/drivers/media/platform/rockchip/rkcif/rkcif-stream.c b/drivers/media/platform/rockchip/rkcif/rkcif-stream.c
+index b117ba5..6c74395 100644
+--- a/drivers/media/platform/rockchip/rkcif/rkcif-stream.c
++++ b/drivers/media/platform/rockchip/rkcif/rkcif-stream.c
+@@ -105,6 +105,7 @@ void rkcif_stream_pingpong(struct rkcif_stream *stream)
+ static int rkcif_stream_init_buffers(struct rkcif_stream *stream)
+ {
+ 	struct v4l2_pix_format_mplane *pix = &stream->pix;
++	const struct rkcif_output_fmt *fmt;
+ 
+ 	stream->dummy.size = pix->num_planes * pix->plane_fmt[0].sizeimage;
+ 	stream->dummy.vaddr =
+@@ -119,6 +120,16 @@ static int rkcif_stream_init_buffers(struct rkcif_stream *stream)
+ 			stream->dummy.buffer.buff_addr[i - 1] +
+ 			pix->plane_fmt[i - 1].bytesperline * pix->height;
+ 
++	/* apply fallback for non-mplane formats, if required */
++	if (pix->num_planes == 1) {
++		fmt = rkcif_stream_find_output_fmt(stream, true,
++						   pix->pixelformat);
++		for (unsigned int i = 1; i < fmt->cplanes; i++)
++			stream->dummy.buffer.buff_addr[i] =
++				stream->dummy.buffer.buff_addr[i - 1] +
++				pix->plane_fmt[0].bytesperline * pix->height;
++	}
++
+ 	stream->buffers[0] = rkcif_stream_pop_buffer(stream);
+ 	if (!stream->buffers[0])
+ 		goto err_dummy_free;
