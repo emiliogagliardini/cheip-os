@@ -4,7 +4,8 @@ What: two mainline commits: d6b6a23bb487 (reset on power down) and 46c96eec9a76
 (no start and stop while initializing).
 Why: on the K00F the sensor refused to start about 3 times out of 10, with
 "Command 2 failed".
-How tested: not yet.
+How tested: on an Asus K00F, 20 starts of 20, half of them with the drivers
+reloaded.
 
 diff --git a/drivers/media/i2c/mt9m114.c b/drivers/media/i2c/mt9m114.c
 index 40d5c20..1ee06e3 100644

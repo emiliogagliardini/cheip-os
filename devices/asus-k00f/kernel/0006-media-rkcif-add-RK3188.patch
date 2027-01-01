@@ -4,7 +4,7 @@ What: the RK3188 camera interface, with the sync polarity from the device tree.
 Why: its registers are those of the PX30, as far as the stock kernel uses them.
 The crop register is listed here: without an entry the driver would write the
 crop to offset 0, which is the control register.
-How tested: not yet.
+How tested: on an Asus K00F, pictures of 1280x960 at 15 and 30 frames per second.
 
 diff --git a/drivers/media/platform/rockchip/rkcif/rkcif-capture-dvp.c b/drivers/media/platform/rockchip/rkcif/rkcif-capture-dvp.c
 index dbaf763..f551b5a 100644

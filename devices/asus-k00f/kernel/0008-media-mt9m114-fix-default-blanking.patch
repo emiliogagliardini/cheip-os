@@ -4,7 +4,7 @@ What: the blanking values of three mainline commits: 71087c9b8149, 0fa4baded5ef
 and 432d109333af.
 Why: the old defaults give 29.2 frames per second while the driver asks for 30,
 and the sensor refuses to start.
-How tested: not yet; at 25 frames per second the sensor starts without it.
+How tested: on an Asus K00F, 15 and 30 frames per second.
 
 diff --git a/drivers/media/i2c/mt9m114.c b/drivers/media/i2c/mt9m114.c
 index b1325e2..40d5c20 100644

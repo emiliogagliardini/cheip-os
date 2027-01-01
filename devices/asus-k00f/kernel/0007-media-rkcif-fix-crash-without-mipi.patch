@@ -6,7 +6,7 @@ Why: the PX30 and RK3188 have no MIPI data, so the first interrupt followed a
 NULL pointer and stopped the kernel. With NV12 in one plane the dummy buffer
 kept a chroma address of 0, so each dropped frame was partly written to physical
 address 0. The post frame end interrupt is enabled but was never acknowledged.
-How tested: not yet.
+How tested: on an Asus K00F, which froze at the first picture without it.
 
 diff --git a/drivers/media/platform/rockchip/rkcif/rkcif-capture-dvp.c b/drivers/media/platform/rockchip/rkcif/rkcif-capture-dvp.c
 index f551b5a..f316cbe 100644
