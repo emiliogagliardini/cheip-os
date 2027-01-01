@@ -1,0 +1,98 @@
+media: rkcif: add the RK3188
+
+What: the RK3188 camera interface, with the sync polarity from the device tree.
+Why: its registers are those of the PX30, as far as the stock kernel uses them.
+The crop register is listed here: without an entry the driver would write the
+crop to offset 0, which is the control register.
+How tested: not yet.
+
+diff --git a/drivers/media/platform/rockchip/rkcif/rkcif-capture-dvp.c b/drivers/media/platform/rockchip/rkcif/rkcif-capture-dvp.c
+index dbaf763..f551b5a 100644
+--- a/drivers/media/platform/rockchip/rkcif/rkcif-capture-dvp.c
++++ b/drivers/media/platform/rockchip/rkcif/rkcif-capture-dvp.c
+@@ -332,6 +332,32 @@ const struct rkcif_dvp_match_data rkcif_px30_vip_dvp_match_data = {
+ 	},
+ };
+ 
++const struct rkcif_dvp_match_data rkcif_rk3188_cif_dvp_match_data = {
++	.in_fmts = px30_dvp_in_fmts,
++	.in_fmts_num = ARRAY_SIZE(px30_dvp_in_fmts),
++	.out_fmts = dvp_out_fmts,
++	.out_fmts_num = ARRAY_SIZE(dvp_out_fmts),
++	.has_scaler = true,
++	.regs = {
++		[RKCIF_DVP_CTRL] = 0x00,
++		[RKCIF_DVP_INTEN] = 0x04,
++		[RKCIF_DVP_INTSTAT] = 0x08,
++		[RKCIF_DVP_FOR] = 0x0c,
++		[RKCIF_DVP_LINE_NUM_ADDR] = 0x10,
++		[RKCIF_DVP_FRM0_ADDR_Y] = 0x14,
++		[RKCIF_DVP_FRM0_ADDR_UV] = 0x18,
++		[RKCIF_DVP_FRM1_ADDR_Y] = 0x1c,
++		[RKCIF_DVP_FRM1_ADDR_UV] = 0x20,
++		[RKCIF_DVP_VIR_LINE_WIDTH] = 0x24,
++		[RKCIF_DVP_SET_SIZE] = 0x28,
++		[RKCIF_DVP_CROP] = 0x44,
++		[RKCIF_DVP_SCL_CTRL] = 0x48,
++		[RKCIF_DVP_FRAME_STATUS] = 0x60,
++		[RKCIF_DVP_LAST_LINE] = 0x68,
++		[RKCIF_DVP_LAST_PIX] = 0x6c,
++	},
++};
++
+ static const struct rkcif_input_fmt rk3568_dvp_in_fmts[] = {
+ 	{
+ 		.mbus_code = MEDIA_BUS_FMT_YUYV8_2X8,
+@@ -682,6 +708,12 @@ static int rkcif_dvp_start_streaming(struct rkcif_stream *stream)
+ 	if (parallel->bus_width == 16 &&
+ 	    (parallel->flags & V4L2_MBUS_PCLK_SAMPLE_DUALEDGE))
+ 		val |= RKCIF_FORMAT_BT1120_CLOCK_DOUBLE_EDGES;
++	if (rkcif->match_data->dvp == &rkcif_rk3188_cif_dvp_match_data) {
++		if (parallel->flags & V4L2_MBUS_VSYNC_ACTIVE_HIGH)
++			val |= RKCIF_FORMAT_VSY_HIGH_ACTIVE;
++		if (parallel->flags & V4L2_MBUS_HSYNC_ACTIVE_LOW)
++			val |= RKCIF_FORMAT_HSY_LOW_ACTIVE;
++	}
+ 	val |= active_in_fmt->dvp_fmt_val;
+ 	val |= active_out_fmt->dvp_fmt_val;
+ 	rkcif_dvp_write(rkcif, RKCIF_DVP_FOR, val);
+diff --git a/drivers/media/platform/rockchip/rkcif/rkcif-capture-dvp.h b/drivers/media/platform/rockchip/rkcif/rkcif-capture-dvp.h
+index a4ed378..95e032f 100644
+--- a/drivers/media/platform/rockchip/rkcif/rkcif-capture-dvp.h
++++ b/drivers/media/platform/rockchip/rkcif/rkcif-capture-dvp.h
+@@ -14,6 +14,7 @@
+ #include "rkcif-common.h"
+ 
+ extern const struct rkcif_dvp_match_data rkcif_px30_vip_dvp_match_data;
++extern const struct rkcif_dvp_match_data rkcif_rk3188_cif_dvp_match_data;
+ extern const struct rkcif_dvp_match_data rkcif_rk3568_vicap_dvp_match_data;
+ 
+ int rkcif_dvp_register(struct rkcif_device *rkcif);
+diff --git a/drivers/media/platform/rockchip/rkcif/rkcif-dev.c b/drivers/media/platform/rockchip/rkcif/rkcif-dev.c
+index 2a57587..3ab5f4a 100644
+--- a/drivers/media/platform/rockchip/rkcif/rkcif-dev.c
++++ b/drivers/media/platform/rockchip/rkcif/rkcif-dev.c
+@@ -39,6 +39,12 @@ static const struct rkcif_match_data px30_vip_match_data = {
+ 	.dvp = &rkcif_px30_vip_dvp_match_data,
+ };
+ 
++static const struct rkcif_match_data rk3188_cif_match_data = {
++	.clks = px30_vip_clks,
++	.clks_num = ARRAY_SIZE(px30_vip_clks),
++	.dvp = &rkcif_rk3188_cif_dvp_match_data,
++};
++
+ static const char *const rk3568_vicap_clks[] = {
+ 	"aclk",
+ 	"hclk",
+@@ -89,6 +95,10 @@ static const struct of_device_id rkcif_plat_of_match[] = {
+ 		.compatible = "rockchip,px30-vip",
+ 		.data = &px30_vip_match_data,
+ 	},
++	{
++		.compatible = "rockchip,rk3188-cif",
++		.data = &rk3188_cif_match_data,
++	},
+ 	{
+ 		.compatible = "rockchip,rk3568-vicap",
+ 		.data = &rk3568_vicap_match_data,

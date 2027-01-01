@@ -2,11 +2,12 @@ ARM: dts: rockchip: add Asus MeMO Pad 10 (K00F, ME102A SR2)
 
 What: device tree for the first boot: PMIC, display, microSD, USB gadget,
 volume keys, cover switch, touchscreen, Wi-Fi slot, audio, motion sensors, battery id,
-Bluetooth and GPU.
+Bluetooth, GPU and front camera.
 Why: Linux has no description of this tablet.
 How tested: on a K00F. Display, microSD (reading), USB gadget, volume
 keys, cover switch, touchscreen, battery id, accelerometer, compass, speakers
-and headphones work; Wi-Fi and Bluetooth scan; the GPU is recognised.
+and headphones work; Wi-Fi and Bluetooth scan; the GPU is recognised. The front
+camera is not tested yet.
 Pins, I2C addresses and the display I/O voltage were compared with the stock kernel (WW 3.11.0.100) of a K00F.
 
 diff --git a/arch/arm/boot/dts/rockchip/Makefile b/arch/arm/boot/dts/rockchip/Makefile
@@ -23,10 +24,10 @@ index 716f554..4c596c3 100644
  	rk3188-radxarock.dtb \
 diff --git a/arch/arm/boot/dts/rockchip/rk3188-asus-k00f.dts b/arch/arm/boot/dts/rockchip/rk3188-asus-k00f.dts
 new file mode 100644
-index 0000000..8c9e76f
+index 0000000..d0f7f43
 --- /dev/null
 +++ b/arch/arm/boot/dts/rockchip/rk3188-asus-k00f.dts
-@@ -0,0 +1,621 @@
+@@ -0,0 +1,723 @@
 +// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 +/*
 + * Asus MeMO Pad 10 (ME102A, K00F), board revision "SR2"
@@ -83,6 +84,14 @@ index 0000000..8c9e76f
 +		power-supply = <&vsys>;
 +		/* the stock kernel runs it at about 19 kHz */
 +		pwms = <&pwm3 0 52632>;
++	};
++
++	/* pixel clock from the camera: the clock driver looks it up by name */
++	ext_cif0: clock-ext-cif0 {
++		compatible = "fixed-clock";
++		clock-frequency = <96000000>;
++		clock-output-names = "ext_cif0";
++		#clock-cells = <0>;
 +	};
 +
 +	gpio-keys {
@@ -217,6 +226,34 @@ index 0000000..8c9e76f
 +		};
 +	};
 +
++	video-capture@10108000 {
++		compatible = "rockchip,rk3188-cif";
++		reg = <0x10108000 0x200>;
++		interrupts = <GIC_SPI 11 IRQ_TYPE_LEVEL_HIGH>;
++		clocks = <&cru ACLK_CIF0>, <&cru HCLK_CIF0>, <&cru PCLK_CIF0>;
++		clock-names = "aclk", "hclk", "pclk";
++		power-domains = <&power RK3188_PD_VIO>;
++		resets = <&cru SRST_CIF0>;
++
++		ports {
++			#address-cells = <1>;
++			#size-cells = <0>;
++
++			port@0 {
++				reg = <0>;
++
++				cif0_in: endpoint {
++					remote-endpoint = <&front_camera_out>;
++					bus-type = <5>;
++					bus-width = <8>;
++					hsync-active = <1>;
++					vsync-active = <1>;
++					pclk-sample = <1>;
++				};
++			};
++		};
++	};
++
 +	vcc_lcd: regulator-vcc-lcd {
 +		compatible = "regulator-fixed";
 +		regulator-name = "vcc_lcd";
@@ -269,6 +306,23 @@ index 0000000..8c9e76f
 +
 +/* &emmc stays disabled: Android lives there and must not be touched */
 +
++/* the rear camera (ST25A, no driver) shares the bus: keep it off it */
++&gpio0 {
++	rear-camera-reset-hog {
++		gpio-hog;
++		gpios = <RK_PB4 GPIO_ACTIVE_HIGH>;
++		output-low;
++		line-name = "rear-camera-reset";
++	};
++
++	rear-camera-powerdown-hog {
++		gpio-hog;
++		gpios = <RK_PB5 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "rear-camera-powerdown";
++	};
++};
++
 +&gpio2 {
 +	/* 5 V for USB devices: off, the port is only a gadget for now */
 +	otg-power-hog {
@@ -276,6 +330,16 @@ index 0000000..8c9e76f
 +		gpios = <RK_PD7 GPIO_ACTIVE_HIGH>;
 +		output-low;
 +		line-name = "otg-power";
++	};
++};
++
++&gpio3 {
++	/* low powers the front camera down, which its driver cannot handle */
++	front-camera-enable-hog {
++		gpio-hog;
++		gpios = <RK_PB5 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "front-camera-enable";
 +	};
 +};
 +
@@ -450,6 +514,33 @@ index 0000000..8c9e76f
 +	};
 +};
 +
++&i2c3 {
++	status = "okay";
++
++	front-camera@5d {
++		compatible = "onnn,mt9m114";
++		reg = <0x5d>;
++		assigned-clocks = <&cru SCLK_CIF0>;
++		assigned-clock-rates = <24000000>;
++		clocks = <&cru SCLK_CIF0>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&cif0_clkout &front_camera_rst>;
++		reset-gpios = <&gpio3 RK_PB4 GPIO_ACTIVE_LOW>;
++		orientation = <0>;
++		vaa-supply = <&vcc28_cif>;
++		vdd-supply = <&vcc18_cif>;
++		vddio-supply = <&vcc18_cif>;
++
++		port {
++			front_camera_out: endpoint {
++				remote-endpoint = <&cif0_in>;
++				bus-type = <5>;
++				link-frequencies = /bits/ 64 <96000000>;
++			};
++		};
++	};
++};
++
 +&i2c4 {
 +	status = "okay";
 +
@@ -474,6 +565,8 @@ index 0000000..8c9e76f
 +	ap0-supply = <&vcc18_soc>;
 +	/* and for the audio pins */
 +	ap1-supply = <&vcc18_soc>;
++	/* the stock camera driver sets the 1.8 V bit */
++	cif-supply = <&vcc18_cif>;
 +	/* the stock kernel sets the 1.8 V bit for the display pins */
 +	lcdc0-supply = <&vcc18_soc>;
 +	status = "okay";
@@ -527,6 +620,16 @@ index 0000000..8c9e76f
 +	bluetooth {
 +		bt_en: bt-en {
 +			rockchip,pins = <3 RK_PD1 RK_FUNC_GPIO &pcfg_pull_none>;
++		};
++	};
++
++	camera {
++		cif0_clkout: cif0-clkout {
++			rockchip,pins = <3 RK_PB3 1 &pcfg_pull_none>;
++		};
++
++		front_camera_rst: front-camera-rst {
++			rockchip,pins = <3 RK_PB4 RK_FUNC_GPIO &pcfg_pull_none>;
 +		};
 +	};
 +
