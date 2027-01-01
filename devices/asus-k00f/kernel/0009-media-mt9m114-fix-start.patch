@@ -1,0 +1,95 @@
+media: mt9m114: fix the unreliable start
+
+What: two mainline commits: d6b6a23bb487 (reset on power down) and 46c96eec9a76
+(no start and stop while initializing).
+Why: on the K00F the sensor refused to start about 3 times out of 10, with
+"Command 2 failed".
+How tested: not yet.
+
+diff --git a/drivers/media/i2c/mt9m114.c b/drivers/media/i2c/mt9m114.c
+index 40d5c20..1ee06e3 100644
+--- a/drivers/media/i2c/mt9m114.c
++++ b/drivers/media/i2c/mt9m114.c
+@@ -789,14 +789,6 @@ static int mt9m114_initialize(struct mt9m114 *sensor)
+ 	if (ret < 0)
+ 		return ret;
+ 
+-	ret = mt9m114_set_state(sensor, MT9M114_SYS_STATE_ENTER_CONFIG_CHANGE);
+-	if (ret < 0)
+-		return ret;
+-
+-	ret = mt9m114_set_state(sensor, MT9M114_SYS_STATE_ENTER_SUSPEND);
+-	if (ret < 0)
+-		return ret;
+-
+ 	return 0;
+ }
+ 
+@@ -951,6 +943,10 @@ static int mt9m114_start_streaming(struct mt9m114 *sensor,
+ 	if (ret)
+ 		return ret;
+ 
++	ret = mt9m114_initialize(sensor);
++	if (ret)
++		goto error;
++
+ 	ret = mt9m114_configure_ifp(sensor, ifp_state);
+ 	if (ret)
+ 		goto error;
+@@ -2228,6 +2224,13 @@ error_regulator:
+ 
+ static void mt9m114_power_off(struct mt9m114 *sensor)
+ {
++	unsigned int duration;
++
++	gpiod_set_value(sensor->reset, 1);
++	/* Power off takes 10 clock cycles. Double it to be safe. */
++	duration = DIV_ROUND_UP(2 * 10 * 1000000, clk_get_rate(sensor->clk));
++	fsleep(duration);
++
+ 	clk_disable_unprepare(sensor->clk);
+ 	regulator_bulk_disable(ARRAY_SIZE(sensor->supplies), sensor->supplies);
+ }
+@@ -2236,19 +2239,8 @@ static int __maybe_unused mt9m114_runtime_resume(struct device *dev)
+ {
+ 	struct v4l2_subdev *sd = dev_get_drvdata(dev);
+ 	struct mt9m114 *sensor = ifp_to_mt9m114(sd);
+-	int ret;
+ 
+-	ret = mt9m114_power_on(sensor);
+-	if (ret)
+-		return ret;
+-
+-	ret = mt9m114_initialize(sensor);
+-	if (ret) {
+-		mt9m114_power_off(sensor);
+-		return ret;
+-	}
+-
+-	return 0;
++	return mt9m114_power_on(sensor);
+ }
+ 
+ static int __maybe_unused mt9m114_runtime_suspend(struct device *dev)
+@@ -2466,8 +2458,8 @@ static int mt9m114_probe(struct i2c_client *client)
+ 	/*
+ 	 * Identify the sensor. The driver supports runtime PM, but needs to
+ 	 * work when runtime PM is disabled in the kernel. To that end, power
+-	 * the sensor on manually here, and initialize it after identification
+-	 * to reach the same state as if resumed through runtime PM.
++	 * the sensor on manually here to reach the same state as if resumed
++	 * through runtime PM.
+ 	 */
+ 	ret = mt9m114_power_on(sensor);
+ 	if (ret < 0) {
+@@ -2479,10 +2471,6 @@ static int mt9m114_probe(struct i2c_client *client)
+ 	if (ret < 0)
+ 		goto error_power_off;
+ 
+-	ret = mt9m114_initialize(sensor);
+-	if (ret < 0)
+-		goto error_power_off;
+-
+ 	/*
+ 	 * Enable runtime PM with autosuspend. As the device has been powered
+ 	 * manually, mark it as active, and increase the usage count without

@@ -36,6 +36,7 @@ source="
 	0006-media-rkcif-add-RK3188.patch
 	0007-media-rkcif-fix-crash-without-mipi.patch
 	0008-media-mt9m114-fix-default-blanking.patch
+	0009-media-mt9m114-fix-start.patch
 "
 builddir="$srcdir/linux-$pkgver"
 
