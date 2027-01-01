@@ -1,0 +1,34 @@
+media: mt9m114: fix the default blanking
+
+What: the blanking values of three mainline commits: 71087c9b8149, 0fa4baded5ef
+and 432d109333af.
+Why: the old defaults give 29.2 frames per second while the driver asks for 30,
+and the sensor refuses to start.
+How tested: not yet; at 25 frames per second the sensor starts without it.
+
+diff --git a/drivers/media/i2c/mt9m114.c b/drivers/media/i2c/mt9m114.c
+index b1325e2..40d5c20 100644
+--- a/drivers/media/i2c/mt9m114.c
++++ b/drivers/media/i2c/mt9m114.c
+@@ -327,15 +327,16 @@
+ 
+ /*
+  * The minimum amount of horizontal and vertical blanking is undocumented. The
+- * minimum values that have been seen in register lists are 303 and 38, use
++ * minimum values that have been seen in register lists are 303 and 21, use
+  * them.
+  *
+- * Set the default to achieve 1280x960 at 30fps.
++ * Set the default to achieve full resolution (1296x976 analog crop
++ * rectangle, 1280x960 output size) at 30fps with a 48 MHz pixclock.
+  */
+ #define MT9M114_MIN_HBLANK				303
+-#define MT9M114_MIN_VBLANK				38
+-#define MT9M114_DEF_HBLANK				323
+-#define MT9M114_DEF_VBLANK				39
++#define MT9M114_MIN_VBLANK				21
++#define MT9M114_DEF_HBLANK				308
++#define MT9M114_DEF_VBLANK				21
+ 
+ #define MT9M114_DEF_FRAME_RATE				30
+ #define MT9M114_MAX_FRAME_RATE				120

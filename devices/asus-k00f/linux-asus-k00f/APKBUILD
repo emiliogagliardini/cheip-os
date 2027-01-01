@@ -34,6 +34,8 @@ source="
 	0004-clk-rockchip-rk3188-set-i2s-fraction-gated.patch
 	0005-media-rockchip-backport-rkcif.patch
 	0006-media-rkcif-add-RK3188.patch
+	0007-media-rkcif-fix-dummy-buffer-and-interrupt.patch
+	0008-media-mt9m114-fix-default-blanking.patch
 "
 builddir="$srcdir/linux-$pkgver"
 
