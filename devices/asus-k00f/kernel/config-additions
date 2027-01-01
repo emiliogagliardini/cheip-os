@@ -42,14 +42,16 @@ CONFIG_VFP=y
 CONFIG_NEON=y
 CONFIG_KERNEL_MODE_NEON=y
 
-# The stock bootloader passes ATAGs and no device tree. Its command line has
-# initrd=0x62000000,0x00800000, which would cut the initramfs at 8 MB, and
-# init=/init: take the initrd from the ATAG and ignore the command line.
+# The stock bootloader has no device tree: it is appended to the kernel. Its
+# command line has initrd=0x62000000,0x00800000, which would cut the initramfs
+# at 8 MB. What its ATAGs say is not known, so nothing of them is used: the
+# memory is in the device tree and the initrd address is here, with a fixed
+# length of 24 MB (the real one may be shorter, not longer).
 CONFIG_USE_OF=y
 CONFIG_ATAGS=y
 CONFIG_ARM_APPENDED_DTB=y
-CONFIG_ARM_ATAG_DTB_COMPAT=y
-CONFIG_CMDLINE="console=ttyS2,115200 console=tty0 loglevel=8 ignore_loglevel clk_ignore_unused pd_ignore_unused regulator_ignore_unused panic=30"
+# CONFIG_ARM_ATAG_DTB_COMPAT is not set
+CONFIG_CMDLINE="console=ttyS2,115200 console=tty0 loglevel=8 ignore_loglevel clk_ignore_unused pd_ignore_unused regulator_ignore_unused panic=30 initrd=0x62000000,0x01800000"
 CONFIG_CMDLINE_FORCE=y
 # CONFIG_EFI is not set
 
