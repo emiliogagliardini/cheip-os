@@ -1,0 +1,65 @@
+# Fork only, not for upstream: compiles the Asus K00F kernel and device tree.
+name: K00F kernel
+on:
+  push:
+    branches: [ci/asus-k00f]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q gcc-arm-linux-gnueabihf bc bison flex libssl-dev libelf-dev libgmp-dev libmpc-dev device-tree-compiler
+      - name: Source and patches
+        run: |
+          V=$(sed -n 's/^pkgver=//p' devices/asus-k00f/linux-asus-k00f/APKBUILD)
+          curl -fsSL "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$V.tar.xz" | tar -xJ
+          mv "linux-$V" linux
+          for p in devices/asus-k00f/kernel/*.patch; do patch -p1 --fuzz=0 -d linux < "$p"; done
+      - name: Config
+        working-directory: linux
+        run: |
+          S=../devices/asus-k00f/kernel/config-additions
+          KCONFIG_ALLCONFIG=$S make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- alldefconfig
+          bad=0
+          while IFS= read -r l; do
+            case "$l" in
+              CONFIG_*=*) grep -qxF "$l" .config || { echo "::error::wanted $l, got $(grep -E "^(# )?${l%%=*}[= ]" .config || echo nothing)"; bad=1; } ;;
+              "# CONFIG_"*" is not set") o=${l#\# }; o=${o% is not set}; if grep -q "^$o=" .config; then echo "::error::$o is set"; bad=1; fi ;;
+            esac
+          done < $S
+          echo "bad=$bad" >> "$GITHUB_ENV"
+      - name: Build
+        working-directory: linux
+        run: |
+          make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- rockchip/rk3188-asus-k00f.dtb W=1 2>&1 | tee ../dtb.log
+          make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- -j"$(nproc)" zImage modules
+      - name: Memory layout
+        run: |
+          cat linux/arch/arm/boot/zImage linux/arch/arm/boot/dts/rockchip/rk3188-asus-k00f.dtb > zImage-dtb
+          arm-linux-gnueabihf-size linux/vmlinux
+          python3 - <<'PY'
+          import os, subprocess
+          z = os.path.getsize("zImage-dtb")
+          s = {l.split()[2]: int(l.split()[0], 16) for l in subprocess.check_output(["arm-linux-gnueabihf-nm", "linux/vmlinux"], text=True).splitlines() if len(l.split()) == 3 and l.split()[2] in ("_text", "_end")}
+          k = s["_end"] - s["_text"]
+          end = 0x60008000 + k + z + 0x20000
+          print(f"zImage+dtb {z}, kernel in memory {k}, highest address {end:#x} (initrd at 0x62000000)")
+          assert end < 0x62000000, "kernel would overwrite the initrd"
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: k00f-kernel
+          path: |
+            zImage-dtb
+            linux/.config
+            dtb.log
+          retention-days: 14
+      - name: All the options are there
+        run: test "$bad" = 0
