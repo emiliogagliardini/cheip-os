@@ -1,12 +1,13 @@
 ARM: dts: rockchip: add Asus MeMO Pad 10 (K00F, ME102A SR2)
 
 What: device tree for the first boot: PMIC, display, microSD, USB gadget,
-volume keys, cover switch, touchscreen, Wi-Fi slot, audio, motion sensors and battery id.
+volume keys, cover switch, touchscreen, Wi-Fi slot, audio, motion sensors, battery id,
+Bluetooth and GPU.
 Why: Linux has no description of this tablet.
 How tested: display, microSD (reading), USB gadget, volume keys and
 touchscreen work on a K00F. Wi-Fi finds networks with the same pin settings
 done by hand; this version of its node is not tested yet. Audio, motion
-sensors and battery id are not tested yet.
+sensors, battery id, Bluetooth and GPU are not tested yet.
 Pins, I2C addresses and the display I/O voltage were compared with the stock kernel (WW 3.11.0.100) of a K00F.
 
 diff --git a/arch/arm/boot/dts/rockchip/Makefile b/arch/arm/boot/dts/rockchip/Makefile
@@ -23,10 +24,10 @@ index 716f554..4c596c3 100644
  	rk3188-radxarock.dtb \
 diff --git a/arch/arm/boot/dts/rockchip/rk3188-asus-k00f.dts b/arch/arm/boot/dts/rockchip/rk3188-asus-k00f.dts
 new file mode 100644
-index 0000000..a7d3727
+index 0000000..8c9e76f
 --- /dev/null
 +++ b/arch/arm/boot/dts/rockchip/rk3188-asus-k00f.dts
-@@ -0,0 +1,598 @@
+@@ -0,0 +1,621 @@
 +// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 +/*
 + * Asus MeMO Pad 10 (ME102A, K00F), board revision "SR2"
@@ -279,6 +280,10 @@ index 0000000..a7d3727
 +	};
 +};
 +
++&gpu {
++	status = "okay";
++};
++
 +&i2c0 {
 +	status = "okay";
 +
@@ -520,6 +525,12 @@ index 0000000..a7d3727
 +		};
 +	};
 +
++	bluetooth {
++		bt_en: bt-en {
++			rockchip,pins = <3 RK_PD1 RK_FUNC_GPIO &pcfg_pull_none>;
++		};
++	};
++
 +	display {
 +		bl_en: bl-en {
 +			rockchip,pins = <0 RK_PD6 RK_FUNC_GPIO &pcfg_pull_none>;
@@ -596,6 +607,19 @@ index 0000000..a7d3727
 +&saradc {
 +	vref-supply = <&vcc18_soc>;
 +	status = "okay";
++};
++
++&uart0 {
++	pinctrl-0 = <&uart0_xfer>, <&uart0_cts>, <&uart0_rts>;
++	status = "okay";
++
++	/* same chip as the Wi-Fi: it also needs the pins of sdio-pwrseq */
++	bluetooth {
++		compatible = "realtek,rtl8723bs-bt";
++		enable-gpios = <&gpio3 RK_PD1 GPIO_ACTIVE_HIGH>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&bt_en>;
++	};
 +};
 +
 +/* may be reachable on the headphone jack: not verified */
