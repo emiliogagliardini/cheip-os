@@ -1,10 +1,11 @@
 # Asus MeMO Pad 10 (ME102A, K00F, asus-k00f)
 
 Status: **the kernel boots to the initramfs debug shell** (tested on one
-tablet on 2027-01-01). Display, touch, USB gadget, volume keys and reading a
-microSD work, and Wi-Fi finds networks. Cheip OS itself was never installed.
-The device tree is written from the Asus GPL sources and compared with the
-stock kernel.
+tablet on 2027-01-01). Display, touch, USB gadget, all the keys, cover switch,
+microSD (reading), battery readings, motion sensors, speakers and headphones
+work. Wi-Fi and Bluetooth find networks and devices; connecting was not tried.
+The GPU is recognised, nothing was drawn with it yet. Cheip OS itself was never
+installed.
 
 ## Which board
 
@@ -24,16 +25,16 @@ or `act8846` in the stock kernel.
 
 | Part | Chip | Status here |
 |---|---|---|
-| SoC | RK3188, 4x Cortex-A9, Mali-400 | kernel; GPU off for now |
-| PMIC, charger, RTC | Ricoh RC5T619 | regulators, RTC; the power key has no mainline driver |
+| SoC | RK3188, 4x Cortex-A9, Mali-400 | kernel; `lima` finds the GPU |
+| PMIC, charger, RTC | Ricoh RC5T619 | regulators, RTC, battery; power key with a new driver. Charge limits stay as the loader sets them: there are three batteries, SARADC channel 2 tells which (4.20 or 4.35 V) |
 | Display | 1280x800 through an RGB to LVDS converter, backlight on PWM3 | in the device tree |
 | microSD | dw_mmc, powered by LDO4 | in the device tree |
 | eMMC | Samsung 16 GB | disabled on purpose: Android stays there |
 | USB | DWC2 | gadget only |
 | Touch | Novatek NT11003 (i2c2, 0x01) | works, `novatek-nvt-ts` with a patch: no finger ids, raw range 2816x1728 |
-| Wi-Fi, Bluetooth | RTL8723BS (024c:b723, although the stock module is `8723as.ko`) | `r8723bs` finds networks, connecting not tested; Bluetooth not tested. Enable GPIO3 D0, reset GPIO3 D2, 1.8 V pins |
-| Audio | RT5639 (i2c4, 0x1c) | not yet |
-| Accelerometer, compass | KXTJ2 (0x0f), AK09911 (0x0c) | not yet |
+| Wi-Fi, Bluetooth | RTL8723BS (024c:b723, although the stock module is `8723as.ko`) | `r8723bs` and `hci_uart` (uart0) scan, connecting not tested. Power GPIO3 D0, reset GPIO3 D2, Bluetooth GPIO3 D1, 1.8 V pins |
+| Audio | RT5639 (i2c4, 0x1c) | speakers, headphones and jack detection work; microphones not tested. Needs the clock patch: without it the sound can play too fast |
+| Accelerometer, compass | KXTJ2 (0x0f), AK09911 (0x0c) | both answer; compass axes not checked |
 
 Checked against the stock kernel (WW 3.11.0.100) of one tablet: volume keys,
 cover switch, card detect, touch pins, PMIC address and interrupt, backlight

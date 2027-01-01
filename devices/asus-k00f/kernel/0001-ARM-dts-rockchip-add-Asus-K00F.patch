@@ -4,10 +4,9 @@ What: device tree for the first boot: PMIC, display, microSD, USB gadget,
 volume keys, cover switch, touchscreen, Wi-Fi slot, audio, motion sensors, battery id,
 Bluetooth and GPU.
 Why: Linux has no description of this tablet.
-How tested: display, microSD (reading), USB gadget, volume keys and
-touchscreen work on a K00F. Wi-Fi finds networks with the same pin settings
-done by hand; this version of its node is not tested yet. Audio, motion
-sensors, battery id, Bluetooth and GPU are not tested yet.
+How tested: on a K00F. Display, microSD (reading), USB gadget, volume
+keys, cover switch, touchscreen, battery id, accelerometer, compass, speakers
+and headphones work; Wi-Fi and Bluetooth scan; the GPU is recognised.
 Pins, I2C addresses and the display I/O voltage were compared with the stock kernel (WW 3.11.0.100) of a K00F.
 
 diff --git a/arch/arm/boot/dts/rockchip/Makefile b/arch/arm/boot/dts/rockchip/Makefile
@@ -297,7 +296,7 @@ index 0000000..8c9e76f
 +	accelerometer@f {
 +		compatible = "kionix,kxtj21009";
 +		reg = <0x0f>;
-+		/* the Asus values: not checked against the tablet yet */
++		/* the Asus values: flat and upright are right */
 +		mount-matrix = "-1", "0", "0",
 +			       "0", "1", "0",
 +			       "0", "0", "-1";

@@ -8,17 +8,17 @@
   "works": [
     "display",
     "touch",
-    "usb"
+    "usb",
+    "audio",
+    "battery",
+    "sensors"
   ],
   "missing": [
     "wifi",
     "bluetooth",
-    "audio",
-    "battery",
     "charging",
     "gpu",
     "camera",
-    "sensors",
     "suspend"
   ],
   "install": "manual",
