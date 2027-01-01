@@ -40,12 +40,15 @@ Guesses: the LVDS data mapping and the converter model.
 
 ## Boot
 
-The stock bootloader loads Android boot images with 16 KiB pages and passes
-ATAGs, so the device tree is appended to the kernel. Its command line has
-`initrd=0x62000000,0x00800000`, which would cut the initramfs at 8 MB: the
-kernel ignores that line (`CONFIG_CMDLINE_FORCE`) and uses the ATAG. The
-`pmos_boot_uuid` arguments are ignored too, so the initramfs finds the card
-by its partition labels.
+The stock bootloader loads Android boot images with 16 KiB pages and knows
+nothing about device trees, so ours is appended to the kernel. Its command
+line has `initrd=0x62000000,0x00800000`, which would cut the initramfs at
+8 MB: the kernel ignores what the bootloader passes (`CONFIG_CMDLINE_FORCE`,
+no ATAG support) and has its own `initrd=` with a length of 24 MB. The
+initramfs must stay below that.
+
+The `pmos_boot_uuid` arguments are ignored too. Whether the initramfs then
+finds the card by its partition labels is still to be checked.
 
 The stock images have a Rockchip id (SHA-1 over more fields than Android's).
 `tools/rk-bootimg-id.py` writes the same kind.

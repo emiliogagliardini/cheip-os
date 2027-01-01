@@ -12,6 +12,7 @@ import struct
 import sys
 
 MAX_SIZE = 0x10000 * 512  # recovery partition
+MAX_RAMDISK = 0x01800000  # initrd= in kernel/config-additions
 
 
 def rk_id(d):
@@ -42,6 +43,8 @@ def main():
         sys.exit(not ok)
     if len(d) > MAX_SIZE:
         sys.exit(f"{len(d)} bytes: larger than the recovery partition ({MAX_SIZE})")
+    if struct.unpack_from("<I", d, 16)[0] > MAX_RAMDISK:
+        sys.exit("the initramfs is larger than the initrd= length")
     d[576:608] = want
     open(args[-1], "wb").write(d)
     print("id", want[:20].hex())

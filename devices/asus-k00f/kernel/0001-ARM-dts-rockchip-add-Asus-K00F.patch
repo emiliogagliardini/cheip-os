@@ -56,7 +56,7 @@ index 0000000..c6d13e1
 +		compatible = "pwm-backlight";
 +		brightness-levels = <0 5 243>;
 +		num-interpolated-steps = <119>;
-+		default-brightness-level = <120>;
++		default-brightness-level = <200>;
 +		enable-gpios = <&gpio0 RK_PD6 GPIO_ACTIVE_HIGH>;
 +		pinctrl-names = "default";
 +		pinctrl-0 = <&bl_en>;
