@@ -1,10 +1,11 @@
-media: rkcif: fix the dropped frames and the second interrupt
+media: rkcif: fix crashes on chips without MIPI
 
-What: give the dummy buffer a chroma address, and acknowledge the post frame end
-interrupt.
-Why: with NV12 in one plane the dummy buffer kept a chroma address of 0, so each
-dropped frame was partly written to physical address 0, which is not memory on
-the RK3188. The post frame end interrupt is enabled but was never acknowledged.
+What: skip the MIPI interrupt handler when the chip has no MIPI part, give the
+dummy buffer a chroma address, and acknowledge the post frame end interrupt.
+Why: the PX30 and RK3188 have no MIPI data, so the first interrupt followed a
+NULL pointer and stopped the kernel. With NV12 in one plane the dummy buffer
+kept a chroma address of 0, so each dropped frame was partly written to physical
+address 0. The post frame end interrupt is enabled but was never acknowledged.
 How tested: not yet.
 
 diff --git a/drivers/media/platform/rockchip/rkcif/rkcif-capture-dvp.c b/drivers/media/platform/rockchip/rkcif/rkcif-capture-dvp.c
@@ -24,6 +25,20 @@ index f551b5a..f316cbe 100644
  	if (intstat & RKCIF_INTSTAT_FRAME_END) {
  		rkcif_dvp_write(rkcif, RKCIF_DVP_INTSTAT,
  				RKCIF_INTSTAT_FRAME_END_CLR |
+diff --git a/drivers/media/platform/rockchip/rkcif/rkcif-capture-mipi.c b/drivers/media/platform/rockchip/rkcif/rkcif-capture-mipi.c
+index 4e17236..dae2a47 100644
+--- a/drivers/media/platform/rockchip/rkcif/rkcif-capture-mipi.c
++++ b/drivers/media/platform/rockchip/rkcif/rkcif-capture-mipi.c
+@@ -996,6 +996,9 @@ irqreturn_t rkcif_mipi_isr(int irq, void *ctx)
+ 	irqreturn_t ret = IRQ_NONE;
+ 	u32 intstat;
+ 
++	if (!rkcif->match_data->mipi)
++		return ret;
++
+ 	for (unsigned int i = 0; i < rkcif->match_data->mipi->mipi_num; i++) {
+ 		enum rkcif_interface_index index = RKCIF_MIPI_BASE + i;
+ 		struct rkcif_interface *interface = &rkcif->interfaces[index];
 diff --git a/drivers/media/platform/rockchip/rkcif/rkcif-stream.c b/drivers/media/platform/rockchip/rkcif/rkcif-stream.c
 index b117ba5..6c74395 100644
 --- a/drivers/media/platform/rockchip/rkcif/rkcif-stream.c
