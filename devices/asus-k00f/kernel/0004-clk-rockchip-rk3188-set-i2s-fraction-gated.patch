@@ -6,7 +6,9 @@ reads back: sound played about 2.4 times too fast, at the divider's reset
 value (1/20). The stock kernel writes the value many times instead.
 How tested: on an Asus K00F, switching between two values by hand during
 playback: 30 changes of 30 taken with the clock stopped, about half without,
-6 of 10 with the stock method. This driver change itself is not tested yet.
+6 of 10 with the stock method. A first version of this
+change slept instead of busy waiting and hung the boot: the clock is also set
+from time_init(). This version is not tested yet.
 
 diff --git a/drivers/clk/rockchip/clk-rk3188.c b/drivers/clk/rockchip/clk-rk3188.c
 index 318c8dd..4fa2cae 100644
@@ -22,7 +24,7 @@ index 318c8dd..4fa2cae 100644
  			&rk3188_i2s0_fracmux),
  
 diff --git a/drivers/clk/rockchip/clk.c b/drivers/clk/rockchip/clk.c
-index 2d30b1e..4a35ded 100644
+index 2d30b1e..74cc765 100644
 --- a/drivers/clk/rockchip/clk.c
 +++ b/drivers/clk/rockchip/clk.c
 @@ -14,6 +14,7 @@
@@ -33,10 +35,14 @@ index 2d30b1e..4a35ded 100644
  #include <linux/slab.h>
  #include <linux/clk.h>
  #include <linux/clk-provider.h>
-@@ -198,6 +199,32 @@ static void rockchip_fractional_approximation(struct clk_hw *hw,
+@@ -198,6 +199,36 @@ static void rockchip_fractional_approximation(struct clk_hw *hw,
  	clk_fractional_divider_general_approximation(hw, rate, parent_rate, m, n);
  }
  
++/*
++ * Also called from time_init(), when the PLLs get their first rates: nothing
++ * here may sleep.
++ */
 +static int rockchip_frac_gated_set_rate(struct clk_hw *hw, unsigned long rate,
 +					unsigned long parent_rate)
 +{
@@ -48,13 +54,13 @@ index 2d30b1e..4a35ded 100644
 +
 +	if (enabled) {
 +		clk_gate_ops.disable(gate);
-+		usleep_range(100, 200);
++		udelay(100);
 +	}
 +
 +	ret = clk_fractional_divider_ops.set_rate(hw, rate, parent_rate);
 +
 +	if (enabled) {
-+		usleep_range(100, 200);
++		udelay(100);
 +		clk_gate_ops.enable(gate);
 +	}
 +
@@ -66,7 +72,7 @@ index 2d30b1e..4a35ded 100644
  static struct clk *rockchip_clk_register_frac_branch(
  		struct rockchip_clk_provider *ctx, const char *name,
  		const char *const *parent_names, u8 num_parents,
-@@ -235,7 +262,7 @@ static struct clk *rockchip_clk_register_frac_branch(
+@@ -235,7 +266,7 @@ static struct clk *rockchip_clk_register_frac_branch(
  	}
  
  	div = &frac->div;
@@ -75,7 +81,7 @@ index 2d30b1e..4a35ded 100644
  	div->reg = base + muxdiv_offset;
  	div->mshift = 16;
  	div->mwidth = 16;
-@@ -244,6 +271,11 @@ static struct clk *rockchip_clk_register_frac_branch(
+@@ -244,6 +275,11 @@ static struct clk *rockchip_clk_register_frac_branch(
  	div->lock = lock;
  	div->approximation = rockchip_fractional_approximation;
  	div_ops = &clk_fractional_divider_ops;
