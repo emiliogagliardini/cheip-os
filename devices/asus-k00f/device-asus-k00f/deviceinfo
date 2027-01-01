@@ -21,7 +21,8 @@ deviceinfo_flash_method="none"
 deviceinfo_generate_bootimg="true"
 deviceinfo_append_dtb="true"
 deviceinfo_initfs_compression="zstd:best"
-deviceinfo_create_initfs_extra="true"
+# One whole initramfs: its debug shell must work without the microSD.
+deviceinfo_create_initfs_extra="false"
 
 # Same addresses as the stock images. They also carry a Rockchip id that
 # mkbootimg does not write: tools/rk-bootimg-id.py fixes it afterwards.
