@@ -20,10 +20,10 @@ index 716f554..4c596c3 100644
  	rk3188-radxarock.dtb \
 diff --git a/arch/arm/boot/dts/rockchip/rk3188-asus-k00f.dts b/arch/arm/boot/dts/rockchip/rk3188-asus-k00f.dts
 new file mode 100644
-index 0000000..c6d13e1
+index 0000000..76b1243
 --- /dev/null
 +++ b/arch/arm/boot/dts/rockchip/rk3188-asus-k00f.dts
-@@ -0,0 +1,409 @@
+@@ -0,0 +1,424 @@
 +// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 +/*
 + * Asus MeMO Pad 10 (ME102A, K00F), board revision "SR2"
@@ -50,6 +50,21 @@ index 0000000..c6d13e1
 +	memory@60000000 {
 +		device_type = "memory";
 +		reg = <0x60000000 0x40000000>;
++	};
++
++	reserved-memory {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		ranges;
++
++		/* kernel log kept across a warm reboot (not a power cut) */
++		ramoops@68000000 {
++			compatible = "ramoops";
++			reg = <0x68000000 0x100000>;
++			record-size = <0x20000>;
++			console-size = <0x80000>;
++			ecc-size = <16>;
++		};
 +	};
 +
 +	backlight: backlight {

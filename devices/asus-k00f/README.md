@@ -53,6 +53,15 @@ finds the card by its partition labels is still to be checked.
 The stock images have a Rockchip id (SHA-1 over more fields than Android's).
 `tools/rk-bootimg-id.py` writes the same kind.
 
+## Logs
+
+- On the screen: `console=tty0`, if the display works.
+- After a crash: the kernel keeps its log in 1 MB of RAM at 0x68000000
+  (`ramoops`) and reboots after 30 seconds. The next boot of this same
+  kernel shows it in `/sys/fs/pstore`. A power cut (power key held for 10
+  seconds) erases it, and Android may overwrite it. Whether the bootloader
+  leaves that memory alone is not known yet.
+
 ## Build
 
 `build.sh <pmaports-dir> <repo-dir>`, then `pmbootstrap install`,
