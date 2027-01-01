@@ -31,6 +31,7 @@ source="
 	0001-ARM-dts-rockchip-add-Asus-K00F.patch
 	0002-Input-novatek-nvt-ts-add-NT11003.patch
 	0003-Input-add-RC5T619-power-key.patch
+	0004-clk-rockchip-rk3188-set-i2s-fraction-gated.patch
 "
 builddir="$srcdir/linux-$pkgver"
 

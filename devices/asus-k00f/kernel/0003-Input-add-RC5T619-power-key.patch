@@ -2,7 +2,7 @@ Input: add a power key driver for the Ricoh RC5T619
 
 What: new rn5t618-pwrkey driver and its cell in the rn5t618 MFD driver.
 Why: on the Asus K00F the power key is only connected to the PMIC.
-How tested: not yet. Registers as in the Asus GPL driver.
+How tested: short presses on a K00F. Registers as in the Asus GPL driver.
 
 diff --git a/drivers/input/misc/Kconfig b/drivers/input/misc/Kconfig
 index cc25586..d1772f9 100644

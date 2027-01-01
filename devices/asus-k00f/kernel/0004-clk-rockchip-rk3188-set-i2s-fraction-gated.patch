@@ -1,0 +1,106 @@
+clk: rockchip: rk3188: stop the I2S fraction clock to change it
+
+What: gate the I2S fractional divider of the RK3188 while its value is written.
+Why: written while the clock runs, the new value is often ignored although it
+reads back: sound played about 2.4 times too fast, at the divider's reset
+value (1/20). The stock kernel writes the value many times instead.
+How tested: on an Asus K00F, switching between two values by hand during
+playback: 30 changes of 30 taken with the clock stopped, about half without,
+6 of 10 with the stock method. This driver change itself is not tested yet.
+
+diff --git a/drivers/clk/rockchip/clk-rk3188.c b/drivers/clk/rockchip/clk-rk3188.c
+index 318c8dd..4fa2cae 100644
+--- a/drivers/clk/rockchip/clk-rk3188.c
++++ b/drivers/clk/rockchip/clk-rk3188.c
+@@ -726,7 +726,7 @@ static struct rockchip_clk_branch rk3188_clk_branches[] __initdata = {
+ 			RK2928_CLKSEL_CON(3), 0, 7, DFLAGS,
+ 			RK2928_CLKGATE_CON(0), 9, GFLAGS),
+ 	COMPOSITE_FRACMUX(0, "i2s0_frac", "i2s0_pre", CLK_SET_RATE_PARENT,
+-			RK2928_CLKSEL_CON(7), 0,
++			RK2928_CLKSEL_CON(7), ROCKCHIP_FRAC_GATE_TO_SET,
+ 			RK2928_CLKGATE_CON(0), 10, GFLAGS,
+ 			&rk3188_i2s0_fracmux),
+ 
+diff --git a/drivers/clk/rockchip/clk.c b/drivers/clk/rockchip/clk.c
+index 2d30b1e..4a35ded 100644
+--- a/drivers/clk/rockchip/clk.c
++++ b/drivers/clk/rockchip/clk.c
+@@ -14,6 +14,7 @@
+  * Author: Thomas Abraham <thomas.ab@samsung.com>
+  */
+ 
++#include <linux/delay.h>
+ #include <linux/slab.h>
+ #include <linux/clk.h>
+ #include <linux/clk-provider.h>
+@@ -198,6 +199,32 @@ static void rockchip_fractional_approximation(struct clk_hw *hw,
+ 	clk_fractional_divider_general_approximation(hw, rate, parent_rate, m, n);
+ }
+ 
++static int rockchip_frac_gated_set_rate(struct clk_hw *hw, unsigned long rate,
++					unsigned long parent_rate)
++{
++	struct rockchip_clk_frac *frac = container_of(to_clk_fd(hw),
++						struct rockchip_clk_frac, div);
++	struct clk_hw *gate = &frac->gate.hw;
++	bool enabled = clk_gate_ops.is_enabled(gate);
++	int ret;
++
++	if (enabled) {
++		clk_gate_ops.disable(gate);
++		usleep_range(100, 200);
++	}
++
++	ret = clk_fractional_divider_ops.set_rate(hw, rate, parent_rate);
++
++	if (enabled) {
++		usleep_range(100, 200);
++		clk_gate_ops.enable(gate);
++	}
++
++	return ret;
++}
++
++static struct clk_ops rockchip_frac_gated_ops;
++
+ static struct clk *rockchip_clk_register_frac_branch(
+ 		struct rockchip_clk_provider *ctx, const char *name,
+ 		const char *const *parent_names, u8 num_parents,
+@@ -235,7 +262,7 @@ static struct clk *rockchip_clk_register_frac_branch(
+ 	}
+ 
+ 	div = &frac->div;
+-	div->flags = div_flags;
++	div->flags = div_flags & ~ROCKCHIP_FRAC_GATE_TO_SET;
+ 	div->reg = base + muxdiv_offset;
+ 	div->mshift = 16;
+ 	div->mwidth = 16;
+@@ -244,6 +271,11 @@ static struct clk *rockchip_clk_register_frac_branch(
+ 	div->lock = lock;
+ 	div->approximation = rockchip_fractional_approximation;
+ 	div_ops = &clk_fractional_divider_ops;
++	if (gate && (div_flags & ROCKCHIP_FRAC_GATE_TO_SET)) {
++		rockchip_frac_gated_ops = clk_fractional_divider_ops;
++		rockchip_frac_gated_ops.set_rate = rockchip_frac_gated_set_rate;
++		div_ops = &rockchip_frac_gated_ops;
++	}
+ 
+ 	hw = clk_hw_register_composite(NULL, name, parent_names, num_parents,
+ 				       NULL, NULL,
+diff --git a/drivers/clk/rockchip/clk.h b/drivers/clk/rockchip/clk.h
+index 7c5e74c..04d251d 100644
+--- a/drivers/clk/rockchip/clk.h
++++ b/drivers/clk/rockchip/clk.h
+@@ -840,6 +840,12 @@ struct rockchip_clk_branch {
+ 		.gate_offset	= -1,				\
+ 	}
+ 
++/*
++ * For the div_flags of fractional dividers: the divider may keep using the old
++ * value if it is written while its clock runs, so stop the clock meanwhile.
++ */
++#define ROCKCHIP_FRAC_GATE_TO_SET	BIT(7)
++
+ #define COMPOSITE_FRAC(_id, cname, pname, f, mo, df, go, gs, gf)\
+ 	{							\
+ 		.id		= _id,				\
