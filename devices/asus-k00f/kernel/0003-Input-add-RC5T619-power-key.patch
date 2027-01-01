@@ -1,0 +1,179 @@
+Input: add a power key driver for the Ricoh RC5T619
+
+What: new rn5t618-pwrkey driver and its cell in the rn5t618 MFD driver.
+Why: on the Asus K00F the power key is only connected to the PMIC.
+How tested: not yet. Registers as in the Asus GPL driver.
+
+diff --git a/drivers/input/misc/Kconfig b/drivers/input/misc/Kconfig
+index cc25586..d1772f9 100644
+--- a/drivers/input/misc/Kconfig
++++ b/drivers/input/misc/Kconfig
+@@ -659,6 +659,16 @@ config INPUT_RK805_PWRKEY
+ 	  To compile this driver as a module, choose M here: the module will be
+ 	  called rk805_pwrkey.
+ 
++config INPUT_RN5T618_PWRKEY
++	tristate "Ricoh RC5T619 PMIC power key support"
++	depends on MFD_RN5T618
++	help
++	  Select this option to enable the power key driver for the Ricoh
++	  RC5T619 power management chip.
++
++	  To compile this driver as a module, choose M here: the module will be
++	  called rn5t618-pwrkey.
++
+ config INPUT_GPIO_ROTARY_ENCODER
+ 	tristate "Rotary encoders connected to GPIO pins"
+ 	depends on GPIOLIB || COMPILE_TEST
+diff --git a/drivers/input/misc/Makefile b/drivers/input/misc/Makefile
+index f5ebfa9..6efce21 100644
+--- a/drivers/input/misc/Makefile
++++ b/drivers/input/misc/Makefile
+@@ -78,6 +78,7 @@ obj-$(CONFIG_INPUT_RT5120_PWRKEY)	+= rt5120-pwrkey.o
+ obj-$(CONFIG_INPUT_AXP20X_PEK)		+= axp20x-pek.o
+ obj-$(CONFIG_INPUT_GPIO_ROTARY_ENCODER)	+= rotary_encoder.o
+ obj-$(CONFIG_INPUT_RK805_PWRKEY)	+= rk805-pwrkey.o
++obj-$(CONFIG_INPUT_RN5T618_PWRKEY)	+= rn5t618-pwrkey.o
+ obj-$(CONFIG_INPUT_SC27XX_VIBRA)	+= sc27xx-vibra.o
+ obj-$(CONFIG_INPUT_SGI_BTNS)		+= sgi_btns.o
+ obj-$(CONFIG_INPUT_SOC_BUTTON_ARRAY)	+= soc_button_array.o
+diff --git a/drivers/input/misc/rn5t618-pwrkey.c b/drivers/input/misc/rn5t618-pwrkey.c
+new file mode 100644
+index 0000000..3c0dcf0
+--- /dev/null
++++ b/drivers/input/misc/rn5t618-pwrkey.c
+@@ -0,0 +1,113 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Power key of the Ricoh RC5T619 power management chip
++ *
++ * Register use as in the Asus GPL driver (ricoh619-pwrkey.c).
++ */
++
++#include <linux/bits.h>
++#include <linux/input.h>
++#include <linux/interrupt.h>
++#include <linux/mfd/rn5t618.h>
++#include <linux/module.h>
++#include <linux/platform_device.h>
++#include <linux/pm_wakeirq.h>
++#include <linux/regmap.h>
++
++/* same bit in PWRIREN, PWRIRQ, PWRMON; in PWRIRSEL it selects both edges */
++#define RN5T618_PWRKEY		BIT(0)
++
++struct rn5t618_pwrkey {
++	struct regmap *regmap;
++	struct input_dev *input;
++};
++
++static irqreturn_t rn5t618_pwrkey_irq(int irq, void *data)
++{
++	struct rn5t618_pwrkey *key = data;
++	unsigned int val;
++
++	/* clear first: a change after this raises a new interrupt */
++	regmap_write(key->regmap, RN5T618_PWRIRQ, 0);
++
++	if (regmap_read(key->regmap, RN5T618_PWRMON, &val))
++		return IRQ_HANDLED;
++
++	input_report_key(key->input, KEY_POWER, val & RN5T618_PWRKEY);
++	input_sync(key->input);
++
++	return IRQ_HANDLED;
++}
++
++static int rn5t618_pwrkey_probe(struct platform_device *pdev)
++{
++	struct rn5t618 *rn5t618 = dev_get_drvdata(pdev->dev.parent);
++	struct device *dev = &pdev->dev;
++	struct rn5t618_pwrkey *key;
++	int irq, ret;
++
++	if (!rn5t618->irq_data)
++		return dev_err_probe(dev, -EINVAL, "no PMIC interrupt\n");
++
++	irq = regmap_irq_get_virq(rn5t618->irq_data, RN5T618_IRQ_SYS);
++	if (irq < 0)
++		return irq;
++
++	key = devm_kzalloc(dev, sizeof(*key), GFP_KERNEL);
++	if (!key)
++		return -ENOMEM;
++
++	key->regmap = rn5t618->regmap;
++	key->input = devm_input_allocate_device(dev);
++	if (!key->input)
++		return -ENOMEM;
++
++	key->input->name = "rn5t618-pwrkey";
++	key->input->phys = "rn5t618-pwrkey/input0";
++	input_set_capability(key->input, EV_KEY, KEY_POWER);
++
++	ret = regmap_update_bits(key->regmap, RN5T618_PWRIRSEL,
++				 RN5T618_PWRKEY, RN5T618_PWRKEY);
++	if (ret)
++		return ret;
++
++	/* only this source: the others would keep the interrupt line active */
++	ret = regmap_write(key->regmap, RN5T618_PWRIREN, RN5T618_PWRKEY);
++	if (ret)
++		return ret;
++
++	ret = regmap_write(key->regmap, RN5T618_PWRIRQ, 0);
++	if (ret)
++		return ret;
++
++	ret = input_register_device(key->input);
++	if (ret)
++		return ret;
++
++	ret = devm_request_threaded_irq(dev, irq, NULL, rn5t618_pwrkey_irq,
++					IRQF_ONESHOT, "rn5t618-pwrkey", key);
++	if (ret)
++		return dev_err_probe(dev, ret, "no interrupt\n");
++
++	device_init_wakeup(dev, true);
++
++	return devm_pm_set_wake_irq(dev, irq);
++}
++
++static const struct platform_device_id rn5t618_pwrkey_id[] = {
++	{ "rn5t618-pwrkey" },
++	{ }
++};
++MODULE_DEVICE_TABLE(platform, rn5t618_pwrkey_id);
++
++static struct platform_driver rn5t618_pwrkey_driver = {
++	.driver = {
++		.name = "rn5t618-pwrkey",
++	},
++	.probe = rn5t618_pwrkey_probe,
++	.id_table = rn5t618_pwrkey_id,
++};
++module_platform_driver(rn5t618_pwrkey_driver);
++
++MODULE_DESCRIPTION("Ricoh RC5T619 power key driver");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/mfd/rn5t618.c b/drivers/mfd/rn5t618.c
+index 23ca00d..7f6dd1d 100644
+--- a/drivers/mfd/rn5t618.c
++++ b/drivers/mfd/rn5t618.c
+@@ -26,6 +26,7 @@ static const struct mfd_cell rn5t618_cells[] = {
+ static const struct mfd_cell rc5t619_cells[] = {
+ 	{ .name = "rn5t618-adc" },
+ 	{ .name = "rn5t618-power" },
++	{ .name = "rn5t618-pwrkey" },
+ 	{ .name = "rn5t618-regulator" },
+ 	{ .name = "rc5t619-rtc" },
+ 	{ .name = "rn5t618-wdt" },
+@@ -35,6 +36,8 @@ static bool rn5t618_volatile_reg(struct device *dev, unsigned int reg)
+ {
+ 	switch (reg) {
+ 	case RN5T618_WATCHDOGCNT:
++	case RN5T618_PWRIRQ:
++	case RN5T618_PWRMON:
+ 	case RN5T618_DCIRQ:
+ 	case RN5T618_ILIMDATAH ... RN5T618_AIN0DATAL:
+ 	case RN5T618_ADCCNT3:
