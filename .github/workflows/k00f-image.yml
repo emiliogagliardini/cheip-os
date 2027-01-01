@@ -34,6 +34,8 @@ jobs:
           C=devices/asus-k00f/kernel/config-additions
           sed -i '/^CONFIG_CMDLINE=/s/"$/ pmos.debug-shell pmos.nosplash"/' $C
           grep '^CONFIG_CMDLINE=.*pmos.debug-shell' $C
+          # test image only: try kernels without flashing, driver debug messages
+          printf '%s\n' CONFIG_HOTPLUG_CPU=y CONFIG_SUSPEND=y CONFIG_KEXEC=y CONFIG_DYNAMIC_DEBUG=y >> $C
       - name: Kernel and device packages
         run: sh devices/asus-k00f/build.sh "$APORTS" "$PWD" || { tail -n 150 "$WORK/log.txt"; exit 1; }
       - name: Install and export
@@ -43,6 +45,11 @@ jobs:
           EXP=$(mktemp -d); pmbootstrap export "$EXP"; ls -lL "$EXP"
           mkdir -p out; cp -L "$EXP/boot.img" out/k00f-test.img
           sudo chown "$USER" out/k00f-test.img
+          # loose drivers, to load over USB without flashing
+          A=$(sudo find "$WORK/packages" -name 'linux-asus-k00f-*.apk' | head -1)
+          mkdir -p apk; sudo cat "$A" | tar -xz -C apk 2>/dev/null
+          tar -czf out/modules.tar.gz -C apk/usr/lib/modules .
+          tar -tzf out/modules.tar.gz | grep -E 'nvt|8723|cfg80211|rfkill|rn5t618'
       - name: Rockchip id and checks
         run: |
           T=devices/asus-k00f/tools/rk-bootimg-id.py
