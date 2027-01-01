@@ -1,0 +1,435 @@
+ARM: dts: rockchip: add Asus MeMO Pad 10 (K00F, ME102A SR2)
+
+What: device tree for the first boot: PMIC, display, microSD, USB gadget,
+volume keys and cover switch.
+Why: Linux has no description of this tablet.
+How tested: compiled only, never booted. Pins, I2C addresses and the display
+I/O voltage were compared with the stock kernel (WW 3.11.0.100) of a K00F.
+
+diff --git a/arch/arm/boot/dts/rockchip/Makefile b/arch/arm/boot/dts/rockchip/Makefile
+index 716f554..4c596c3 100644
+--- a/arch/arm/boot/dts/rockchip/Makefile
++++ b/arch/arm/boot/dts/rockchip/Makefile
+@@ -14,6 +14,7 @@ dtb-$(CONFIG_ARCH_ROCKCHIP) += \
+ 	rk3066a-rayeager.dtb \
+ 	rk3128-evb.dtb \
+ 	rk3128-xpi-3128.dtb \
++	rk3188-asus-k00f.dtb \
+ 	rk3188-bqedison2qc.dtb \
+ 	rk3188-px3-evb.dtb \
+ 	rk3188-radxarock.dtb \
+diff --git a/arch/arm/boot/dts/rockchip/rk3188-asus-k00f.dts b/arch/arm/boot/dts/rockchip/rk3188-asus-k00f.dts
+new file mode 100644
+index 0000000..c6d13e1
+--- /dev/null
++++ b/arch/arm/boot/dts/rockchip/rk3188-asus-k00f.dts
+@@ -0,0 +1,409 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * Asus MeMO Pad 10 (ME102A, K00F), board revision "SR2"
++ *
++ * Pins and voltages come from Asus' GPL sources (board-rk3188-asusme102asr2.c)
++ * and were compared with the stock kernel of a real tablet.  There is another
++ * revision (ME102R: ACT8846 PMIC, different pins): do not use this file on it.
++ */
++
++/dts-v1/;
++#include <dt-bindings/input/input.h>
++#include <dt-bindings/interrupt-controller/irq.h>
++#include "rk3188.dtsi"
++
++/ {
++	model = "Asus MeMO Pad 10 ME102A (K00F)";
++	compatible = "asus,k00f", "rockchip,rk3188";
++	chassis-type = "tablet";
++
++	aliases {
++		mmc0 = &mmc0;
++	};
++
++	memory@60000000 {
++		device_type = "memory";
++		reg = <0x60000000 0x40000000>;
++	};
++
++	backlight: backlight {
++		compatible = "pwm-backlight";
++		brightness-levels = <0 5 243>;
++		num-interpolated-steps = <119>;
++		default-brightness-level = <120>;
++		enable-gpios = <&gpio0 RK_PD6 GPIO_ACTIVE_HIGH>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&bl_en>;
++		post-pwm-on-delay-ms = <200>;
++		power-supply = <&vsys>;
++		/* the stock kernel runs it at about 19 kHz */
++		pwms = <&pwm3 0 52632>;
++	};
++
++	gpio-keys {
++		compatible = "gpio-keys";
++		pinctrl-names = "default";
++		pinctrl-0 = <&hall_int &vol_down_key &vol_up_key>;
++
++		/* the power key is on the PMIC */
++
++		key-volume-down {
++			label = "Volume Down";
++			gpios = <&gpio0 RK_PD5 GPIO_ACTIVE_LOW>;
++			linux,code = <KEY_VOLUMEDOWN>;
++		};
++
++		key-volume-up {
++			label = "Volume Up";
++			gpios = <&gpio0 RK_PD4 GPIO_ACTIVE_LOW>;
++			linux,code = <KEY_VOLUMEUP>;
++		};
++
++		switch-lid {
++			label = "Cover";
++			gpios = <&gpio0 RK_PB1 GPIO_ACTIVE_LOW>;
++			linux,input-type = <EV_SW>;
++			linux,code = <SW_LID>;
++		};
++	};
++
++	/* RGB to LVDS converter: the exact chip is not known */
++	lvds-encoder {
++		compatible = "ti,sn75lvds83", "lvds-encoder";
++		pinctrl-names = "default";
++		pinctrl-0 = <&lcd_cs>;
++		powerdown-gpios = <&gpio1 RK_PA5 GPIO_ACTIVE_LOW>;
++
++		ports {
++			#address-cells = <1>;
++			#size-cells = <0>;
++
++			port@0 {
++				reg = <0>;
++
++				lvds_in_vop0: endpoint {
++					remote-endpoint = <&vop0_out_lvds>;
++				};
++			};
++
++			port@1 {
++				reg = <1>;
++
++				lvds_out_panel: endpoint {
++					remote-endpoint = <&panel_in_lvds>;
++				};
++			};
++		};
++	};
++
++	panel {
++		compatible = "lg,lp101wx1", "panel-lvds";
++		backlight = <&backlight>;
++		power-supply = <&vcc_lcd>;
++
++		/* a guess: if it is wrong the colours are, not the picture */
++		data-mapping = "vesa-24";
++		width-mm = <216>;
++		height-mm = <135>;
++
++		panel-timing {
++			clock-frequency = <74250000>;
++			hactive = <1280>;
++			hfront-porch = <32>;
++			hsync-len = <53>;
++			hback-porch = <43>;
++			vactive = <800>;
++			vfront-porch = <5>;
++			vsync-len = <6>;
++			vback-porch = <5>;
++		};
++
++		port {
++			panel_in_lvds: endpoint {
++				remote-endpoint = <&lvds_out_panel>;
++			};
++		};
++	};
++
++	vcc_lcd: regulator-vcc-lcd {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_lcd";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		enable-active-high;
++		gpio = <&gpio3 RK_PB2 GPIO_ACTIVE_HIGH>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&lcd_en>;
++		startup-delay-us = <15000>;
++		vin-supply = <&vcc_io>;
++	};
++
++	vsys: regulator-vsys {
++		compatible = "regulator-fixed";
++		regulator-name = "vsys";
++		regulator-always-on;
++		regulator-boot-on;
++	};
++};
++
++&cpu0 {
++	cpu-supply = <&vdd_arm>;
++};
++
++&cpu1 {
++	cpu-supply = <&vdd_arm>;
++};
++
++&cpu2 {
++	cpu-supply = <&vdd_arm>;
++};
++
++&cpu3 {
++	cpu-supply = <&vdd_arm>;
++};
++
++&cru {
++	assigned-clocks = <&cru PLL_GPLL>, <&cru PLL_CPLL>,
++			  <&cru ACLK_CPU>,
++			  <&cru HCLK_CPU>, <&cru PCLK_CPU>,
++			  <&cru ACLK_PERI>, <&cru HCLK_PERI>,
++			  <&cru PCLK_PERI>;
++	assigned-clock-rates = <594000000>, <504000000>,
++			       <300000000>,
++			       <150000000>, <75000000>,
++			       <300000000>, <150000000>,
++			       <75000000>;
++};
++
++/* &emmc stays disabled: Android lives there and must not be touched */
++
++&gpio2 {
++	/* 5 V for USB devices: off, the port is only a gadget for now */
++	otg-power-hog {
++		gpio-hog;
++		gpios = <RK_PD7 GPIO_ACTIVE_HIGH>;
++		output-low;
++		line-name = "otg-power";
++	};
++};
++
++&i2c1 {
++	clock-frequency = <400000>;
++	status = "okay";
++
++	rc5t619: pmic@32 {
++		compatible = "ricoh,rc5t619";
++		reg = <0x32>;
++		interrupt-parent = <&gpio0>;
++		interrupts = <RK_PB3 IRQ_TYPE_EDGE_FALLING>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&pmic_int &pmic_sleep>;
++		system-power-controller;
++
++		regulators {
++			vdd_arm: DCDC1 {
++				regulator-name = "vdd_arm";
++				regulator-min-microvolt = <875000>;
++				regulator-max-microvolt = <1350000>;
++				regulator-always-on;
++				regulator-boot-on;
++			};
++
++			/* memory needs up to 1.2 V here: keep the loader's value */
++			vdd_log: DCDC2 {
++				regulator-name = "vdd_log";
++				regulator-always-on;
++				regulator-boot-on;
++			};
++
++			vcc_20: DCDC3 {
++				regulator-name = "vcc_20";
++				regulator-min-microvolt = <2000000>;
++				regulator-max-microvolt = <2000000>;
++				regulator-always-on;
++				regulator-boot-on;
++			};
++
++			vcc_io: DCDC4 {
++				regulator-name = "vcc_io";
++				regulator-min-microvolt = <3300000>;
++				regulator-max-microvolt = <3300000>;
++				regulator-always-on;
++				regulator-boot-on;
++			};
++
++			/*
++			 * DDR supply.  The Asus sources say both 1.2 V and
++			 * 1.35 V, so no limits: Linux must not change it.
++			 */
++			vcc_ddr: DCDC5 {
++				regulator-name = "vcc_ddr";
++				regulator-always-on;
++				regulator-boot-on;
++			};
++
++			vcc33_io: LDO1 {
++				regulator-name = "vcc33_io";
++				regulator-min-microvolt = <3300000>;
++				regulator-max-microvolt = <3300000>;
++				regulator-always-on;
++			};
++
++			vdd33_bt: LDO2 {
++				regulator-name = "vdd33_bt";
++				regulator-min-microvolt = <3300000>;
++				regulator-max-microvolt = <3300000>;
++				regulator-always-on;
++			};
++
++			vcc33_wl: LDO3 {
++				regulator-name = "vcc33_wl";
++				regulator-min-microvolt = <3300000>;
++				regulator-max-microvolt = <3300000>;
++				regulator-always-on;
++			};
++
++			vcc33_sd: LDO4 {
++				regulator-name = "vcc33_sd";
++				regulator-min-microvolt = <3300000>;
++				regulator-max-microvolt = <3300000>;
++				regulator-always-on;
++			};
++
++			vcc18_cif: LDO5 {
++				regulator-name = "vcc18_cif";
++				regulator-min-microvolt = <1800000>;
++				regulator-max-microvolt = <1800000>;
++				regulator-always-on;
++			};
++
++			vdd15_fuse: LDO6 {
++				regulator-name = "vdd15_fuse";
++				regulator-min-microvolt = <1500000>;
++				regulator-max-microvolt = <1500000>;
++				regulator-always-on;
++			};
++
++			vcc28_cif: LDO7 {
++				regulator-name = "vcc28_cif";
++				regulator-min-microvolt = <2800000>;
++				regulator-max-microvolt = <2800000>;
++				regulator-always-on;
++			};
++
++			vdd33_gps: LDO8 {
++				regulator-name = "vdd33_gps";
++				regulator-min-microvolt = <3300000>;
++				regulator-max-microvolt = <3300000>;
++				regulator-always-on;
++			};
++
++			vdd10_soc: LDO9 {
++				regulator-name = "vdd10_soc";
++				regulator-min-microvolt = <1000000>;
++				regulator-max-microvolt = <1000000>;
++				regulator-always-on;
++			};
++
++			vcc18_soc: LDO10 {
++				regulator-name = "vcc18_soc";
++				regulator-min-microvolt = <1800000>;
++				regulator-max-microvolt = <1800000>;
++				regulator-always-on;
++			};
++		};
++	};
++};
++
++&io_domains {
++	/* the stock kernel sets the 1.8 V bit for the display pins */
++	lcdc0-supply = <&vcc18_soc>;
++	status = "okay";
++};
++
++&mmc0 {
++	bus-width = <4>;
++	cap-mmc-highspeed;
++	cap-sd-highspeed;
++	disable-wp;
++	pinctrl-names = "default";
++	pinctrl-0 = <&sd0_clk>, <&sd0_cmd>, <&sd0_cd>, <&sd0_bus4>;
++	vmmc-supply = <&vcc33_sd>;
++	status = "okay";
++};
++
++&pinctrl {
++	pcfg_output_low: pcfg-output-low {
++		output-low;
++	};
++
++	display {
++		bl_en: bl-en {
++			rockchip,pins = <0 RK_PD6 RK_FUNC_GPIO &pcfg_pull_none>;
++		};
++
++		lcd_cs: lcd-cs {
++			rockchip,pins = <1 RK_PA5 RK_FUNC_GPIO &pcfg_pull_none>;
++		};
++
++		lcd_en: lcd-en {
++			rockchip,pins = <3 RK_PB2 RK_FUNC_GPIO &pcfg_pull_none>;
++		};
++	};
++
++	keys {
++		hall_int: hall-int {
++			rockchip,pins = <0 RK_PB1 RK_FUNC_GPIO &pcfg_pull_up>;
++		};
++
++		vol_down_key: vol-down-key {
++			rockchip,pins = <0 RK_PD5 RK_FUNC_GPIO &pcfg_pull_up>;
++		};
++
++		vol_up_key: vol-up-key {
++			rockchip,pins = <0 RK_PD4 RK_FUNC_GPIO &pcfg_pull_up>;
++		};
++	};
++
++	rc5t619 {
++		pmic_int: pmic-int {
++			rockchip,pins = <0 RK_PB3 RK_FUNC_GPIO &pcfg_pull_up>;
++		};
++
++		pmic_sleep: pmic-sleep {
++			rockchip,pins = <0 RK_PA1 RK_FUNC_GPIO &pcfg_output_low>;
++		};
++	};
++};
++
++&pwm3 {
++	status = "okay";
++};
++
++/* may be reachable on the headphone jack: not verified */
++&uart2 {
++	status = "okay";
++};
++
++&usb_otg {
++	dr_mode = "peripheral";
++	status = "okay";
++};
++
++&usbphy {
++	status = "okay";
++};
++
++&vop0 {
++	status = "okay";
++};
++
++&vop0_out {
++	vop0_out_lvds: endpoint {
++		remote-endpoint = <&lvds_in_vop0>;
++	};
++};
++
++&wdt {
++	status = "okay";
++};

@@ -1,0 +1,62 @@
+# Asus MeMO Pad 10 (ME102A, K00F, asus-k00f)
+
+Status: **never booted**. The device tree is written from the Asus GPL
+sources; no function has been tried on the tablet.
+
+## Which board
+
+Asus sold two boards under this name:
+
+| | SR2 (this port) | ME102R (not supported) |
+|---|---|---|
+| PMIC | Ricoh RC5T619 (i2c1, 0x32) | ACT8846 |
+| Volume down | GPIO0 D5 | GPIO0 C6 |
+| Touch reset / interrupt | GPIO0 A0 / A7 | GPIO1 B6 / GPIO0 D5 |
+
+The two use different voltages and pins. Do not boot this image on an ME102R.
+The Wi-Fi module name is not enough to tell them apart: look for `ricoh619`
+or `act8846` in the stock kernel.
+
+## Hardware
+
+| Part | Chip | Status here |
+|---|---|---|
+| SoC | RK3188, 4x Cortex-A9, Mali-400 | kernel; GPU off for now |
+| PMIC, charger, RTC | Ricoh RC5T619 | regulators, RTC; the power key has no mainline driver |
+| Display | 1280x800 through an RGB to LVDS converter, backlight on PWM3 | in the device tree |
+| microSD | dw_mmc, powered by LDO4 | in the device tree |
+| eMMC | Samsung 16 GB | disabled on purpose: Android stays there |
+| USB | DWC2 | gadget only |
+| Touch | Novatek NT11003 (i2c2, 0x01) | not yet: `novatek-nvt-ts` has the same report format but does not know this chip |
+| Wi-Fi, Bluetooth | RTL8723AS (stock module `8723as.ko`) | not yet: no mainline SDIO driver found |
+| Audio | RT5639 (i2c4, 0x1c) | not yet |
+| Accelerometer, compass | KXTJ2 (0x0f), AK09911 (0x0c) | not yet |
+
+Checked against the stock kernel (WW 3.11.0.100) of one tablet: volume keys,
+cover switch, card detect, touch pins, PMIC address and interrupt, backlight
+enable, panel enable, LVDS enable, USB power pin, and the 1.8 V display I/O.
+Only from the sources: panel timings, regulator voltages, PWM channel.
+Guesses: the LVDS data mapping and the converter model.
+
+## Boot
+
+The stock bootloader loads Android boot images with 16 KiB pages and passes
+ATAGs, so the device tree is appended to the kernel. Its command line has
+`initrd=0x62000000,0x00800000`, which would cut the initramfs at 8 MB: the
+kernel ignores that line (`CONFIG_CMDLINE_FORCE`) and uses the ATAG. The
+`pmos_boot_uuid` arguments are ignored too, so the initramfs finds the card
+by its partition labels.
+
+The stock images have a Rockchip id (SHA-1 over more fields than Android's).
+`tools/rk-bootimg-id.py` writes the same kind.
+
+## Build
+
+`build.sh <pmaports-dir> <repo-dir>`, then `pmbootstrap install`,
+`pmbootstrap export` and `tools/rk-bootimg-id.py boot.img`.
+
+## Install
+
+Not ready. The plan is `boot.img` in the 32 MB `recovery` partition and the
+system on a microSD, so that Android keeps starting as usual. There are no
+steps yet because nobody has done it. Back up the whole eMMC first.

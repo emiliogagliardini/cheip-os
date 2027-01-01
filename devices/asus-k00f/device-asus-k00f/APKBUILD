@@ -1,0 +1,23 @@
+# Reference: <https://postmarketos.org/devicepkg>
+pkgname=device-asus-k00f
+pkgver=1
+pkgrel=0
+pkgdesc="Asus MeMO Pad 10 (K00F, ME102A) - mainline"
+url="https://postmarketos.org"
+license="MIT"
+arch="armv7"
+options="!check !archcheck"
+depends="postmarketos-base linux-asus-k00f mkbootimg"
+makedepends="devicepkg-dev"
+source="deviceinfo"
+
+build() {
+	devicepkg_build $startdir $pkgname
+}
+
+package() {
+	devicepkg_package $startdir $pkgname
+}
+
+# filled by `pmbootstrap checksum` in build.sh
+sha512sums=""

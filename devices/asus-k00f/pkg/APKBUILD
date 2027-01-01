@@ -1,0 +1,18 @@
+# Device fixes for Cheip OS on the Asus MeMO Pad 10 (K00F)
+pkgname=cheip-device-asus-k00f
+pkgver=0.1
+pkgrel=0
+pkgdesc="Cheip OS: Asus K00F device settings"
+url="https://github.com/cheipstudio-cmyk/cheip-os"
+arch="noarch"
+license="GPL-3.0-or-later"
+depends="cheip-shell"
+options="!check"
+source="shell.env"
+
+package() {
+	install -Dm644 "$srcdir"/shell.env "$pkgdir"/var/lib/cheip/shell.env
+}
+
+# filled by `pmbootstrap checksum`
+sha512sums=""

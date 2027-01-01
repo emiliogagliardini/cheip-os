@@ -1,0 +1,60 @@
+# Mainline LTS kernel for the Asus K00F (RK3188). build.sh puts
+# kernel/*.patch and kernel/config-additions beside this file.
+_flavor="asus-k00f"
+pkgname=linux-$_flavor
+pkgver=6.18.71
+pkgrel=0
+pkgdesc="Mainline kernel for the Asus MeMO Pad 10 (K00F)"
+arch="armv7"
+_carch="arm"
+url="https://kernel.org"
+license="GPL-2.0-only"
+options="!strip !check !tracedeps pmb:cross-native pmb:kconfigcheck-skip"
+makedepends="
+	bash
+	bison
+	devicepkg-dev
+	findutils
+	flex
+	gmp-dev
+	linux-headers
+	mpc1-dev
+	mpfr-dev
+	openssl-dev
+	perl
+	postmarketos-installkernel
+	python3
+"
+source="
+	https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$pkgver.tar.xz
+	config-additions
+	0001-ARM-dts-rockchip-add-Asus-K00F.patch
+"
+builddir="$srcdir/linux-$pkgver"
+
+prepare() {
+	default_prepare
+	KCONFIG_ALLCONFIG="$srcdir"/config-additions make ARCH="$_carch" alldefconfig
+}
+
+build() {
+	unset LDFLAGS
+	make ARCH="$_carch" CC="${CC:-gcc}" \
+		KBUILD_BUILD_VERSION="$((pkgrel + 1))-$_flavor"
+}
+
+package() {
+	mkdir -p "$pkgdir"/boot
+	make zinstall modules_install dtbs_install \
+		ARCH="$_carch" \
+		INSTALL_PATH="$pkgdir"/boot \
+		INSTALL_MOD_PATH="$pkgdir"/usr \
+		INSTALL_MOD_STRIP=1 \
+		INSTALL_DTBS_PATH="$pkgdir"/boot/dtbs
+	rm -f "$pkgdir"/usr/lib/modules/*/build "$pkgdir"/usr/lib/modules/*/source
+	install -D "$builddir"/include/config/kernel.release \
+		"$pkgdir"/usr/share/kernel/"$_flavor"/kernel.release
+}
+
+# filled by `pmbootstrap checksum` in build.sh
+sha512sums=""
