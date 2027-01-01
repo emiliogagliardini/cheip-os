@@ -1,0 +1,174 @@
+media: rkcif: allow two sensors on the DVP port
+
+What: accept two endpoints on the DVP port, link one sensor at a time and use
+the signal polarity of the linked one. Create the device nodes as each sensor
+shows up, so a missing one does not take the other away.
+Why: the two cameras of the Asus K00F share the same bus.
+How tested: not yet.
+
+diff --git a/drivers/media/platform/rockchip/rkcif/rkcif-common.h b/drivers/media/platform/rockchip/rkcif/rkcif-common.h
+index 08a2134..efa974b 100644
+--- a/drivers/media/platform/rockchip/rkcif/rkcif-common.h
++++ b/drivers/media/platform/rockchip/rkcif/rkcif-common.h
+@@ -135,10 +135,14 @@ struct rkcif_interface;
+ struct rkcif_remote {
+ 	struct v4l2_async_connection async_conn;
+ 	struct v4l2_subdev *sd;
++	struct v4l2_fwnode_endpoint vep;
+ 
+ 	struct rkcif_interface *interface;
+ };
+ 
++/* sensors that can share the DVP port, one at a time */
++#define RKCIF_REMOTES_MAX 2
++
+ struct rkcif_stream {
+ 	enum rkcif_id_index id;
+ 	struct rkcif_device *rkcif;
+@@ -184,7 +188,7 @@ struct rkcif_interface {
+ 	enum rkcif_interface_status status;
+ 	enum rkcif_interface_index index;
+ 	struct rkcif_device *rkcif;
+-	struct rkcif_remote *remote;
++	struct rkcif_remote *remotes[RKCIF_REMOTES_MAX];
+ 	struct rkcif_stream streams[RKCIF_ID_MAX];
+ 	unsigned int streams_num;
+ 	const struct rkcif_input_fmt *in_fmts;
+diff --git a/drivers/media/platform/rockchip/rkcif/rkcif-dev.c b/drivers/media/platform/rockchip/rkcif/rkcif-dev.c
+index 3ab5f4a..45453f0 100644
+--- a/drivers/media/platform/rockchip/rkcif/rkcif-dev.c
++++ b/drivers/media/platform/rockchip/rkcif/rkcif-dev.c
+@@ -154,7 +154,8 @@ static int rkcif_notifier_bound(struct v4l2_async_notifier *notifier,
+ 	int ret;
+ 
+ 	ret = v4l2_create_fwnode_links_to_pad(sd, sink_pad,
+-					      MEDIA_LNK_FL_ENABLED);
++					      remote == remote->interface->remotes[0] ?
++					      MEDIA_LNK_FL_ENABLED : 0);
+ 	if (ret) {
+ 		dev_err(rkcif->dev, "failed to link source pad of %s\n",
+ 			sd->name);
+@@ -163,7 +164,8 @@ static int rkcif_notifier_bound(struct v4l2_async_notifier *notifier,
+ 
+ 	remote->sd = sd;
+ 
+-	return 0;
++	/* do not wait for the other sensor, which may be missing or broken */
++	return v4l2_device_register_subdev_nodes(&rkcif->v4l2_dev);
+ }
+ 
+ static int rkcif_notifier_complete(struct v4l2_async_notifier *notifier)
+diff --git a/drivers/media/platform/rockchip/rkcif/rkcif-interface.c b/drivers/media/platform/rockchip/rkcif/rkcif-interface.c
+index 414a998..e9d2dfc 100644
+--- a/drivers/media/platform/rockchip/rkcif/rkcif-interface.c
++++ b/drivers/media/platform/rockchip/rkcif/rkcif-interface.c
+@@ -19,7 +19,34 @@ static inline struct rkcif_interface *to_rkcif_interface(struct v4l2_subdev *sd)
+ 	return container_of(sd, struct rkcif_interface, sd);
+ }
+ 
++/* several sensors may be wired to the port: only one can be linked at a time */
++static int rkcif_interface_link_setup(struct media_entity *entity,
++				      const struct media_pad *local,
++				      const struct media_pad *remote, u32 flags)
++{
++	struct rkcif_interface *interface =
++		to_rkcif_interface(media_entity_to_v4l2_subdev(entity));
++	struct media_pad *linked;
++
++	if (local->index != RKCIF_IF_PAD_SINK || !(flags & MEDIA_LNK_FL_ENABLED))
++		return 0;
++
++	linked = media_pad_remote_pad_first(local);
++	if (linked && linked != remote)
++		return -EBUSY;
++
++	for (unsigned int i = 0; i < RKCIF_REMOTES_MAX; i++) {
++		struct rkcif_remote *r = interface->remotes[i];
++
++		if (r && r->sd && &r->sd->entity == remote->entity)
++			interface->vep = r->vep;
++	}
++
++	return 0;
++}
++
+ static const struct media_entity_operations rkcif_interface_media_ops = {
++	.link_setup = rkcif_interface_link_setup,
+ 	.link_validate = v4l2_subdev_link_validate,
+ 	.has_pad_interdep = v4l2_subdev_has_pad_interdep,
+ };
+@@ -304,30 +331,30 @@ static const struct v4l2_subdev_internal_ops rkcif_interface_internal_ops = {
+ 	.init_state = rkcif_interface_init_state,
+ };
+ 
+-static int rkcif_interface_add(struct rkcif_interface *interface)
++static int rkcif_interface_add_remote(struct rkcif_interface *interface,
++				      unsigned int id)
+ {
+ 	struct rkcif_device *rkcif = interface->rkcif;
+ 	struct rkcif_remote *remote;
+ 	struct v4l2_async_notifier *ntf = &rkcif->notifier;
+-	struct v4l2_fwnode_endpoint *vep = &interface->vep;
++	struct v4l2_fwnode_endpoint vep = { .bus_type = V4L2_MBUS_UNKNOWN };
+ 	struct device *dev = rkcif->dev;
+ 	struct fwnode_handle *ep;
+ 	u32 dvp_clk_delay = 0;
+ 	int ret;
+ 
+ 	ep = fwnode_graph_get_endpoint_by_id(dev_fwnode(dev), interface->index,
+-					     0, 0);
++					     id, 0);
+ 	if (!ep)
+ 		return -ENODEV;
+ 
+-	vep->bus_type = V4L2_MBUS_UNKNOWN;
+-	ret = v4l2_fwnode_endpoint_parse(ep, vep);
++	ret = v4l2_fwnode_endpoint_parse(ep, &vep);
+ 	if (ret)
+ 		goto complete;
+ 
+ 	if (interface->type == RKCIF_IF_DVP) {
+-		if (vep->bus_type != V4L2_MBUS_BT656 &&
+-		    vep->bus_type != V4L2_MBUS_PARALLEL) {
++		if (vep.bus_type != V4L2_MBUS_BT656 &&
++		    vep.bus_type != V4L2_MBUS_PARALLEL) {
+ 			ret = dev_err_probe(dev, -EINVAL,
+ 					    "unsupported bus type\n");
+ 			goto complete;
+@@ -345,7 +372,11 @@ static int rkcif_interface_add(struct rkcif_interface *interface)
+ 	}
+ 
+ 	remote->interface = interface;
+-	interface->remote = remote;
++	remote->vep = vep;
++	interface->remotes[id] = remote;
++	/* the first sensor is the one linked at the start */
++	if (!id)
++		interface->vep = vep;
+ 	interface->status = RKCIF_IF_ACTIVE;
+ 	ret = 0;
+ 
+@@ -355,6 +386,23 @@ complete:
+ 	return ret;
+ }
+ 
++static int rkcif_interface_add(struct rkcif_interface *interface)
++{
++	int ret;
++
++	ret = rkcif_interface_add_remote(interface, 0);
++	if (ret || interface->type != RKCIF_IF_DVP)
++		return ret;
++
++	for (unsigned int id = 1; id < RKCIF_REMOTES_MAX; id++) {
++		ret = rkcif_interface_add_remote(interface, id);
++		if (ret && ret != -ENODEV)
++			return ret;
++	}
++
++	return 0;
++}
++
+ int rkcif_interface_register(struct rkcif_device *rkcif,
+ 			     struct rkcif_interface *interface)
+ {

@@ -1,19 +1,56 @@
-clk: rockchip: rk3188: stop the I2S fraction clock to change it
+clk: rockchip: rk3188: stop the fraction clocks to change them
 
-What: gate the I2S fractional divider of the RK3188 while its value is written.
+What: gate the I2S and UART fractional dividers of the RK3188 while their
+value is written.
 Why: written while the clock runs, the new value is often ignored although it
 reads back: sound played about 2.4 times too fast, at the divider's reset
 value (1/20). The stock kernel writes the value many times instead.
-How tested: on an Asus K00F, switching between two values by hand during
-playback: 30 changes of 30 taken with the clock stopped, about half without,
-6 of 10 with the stock method. A first version of this
-change slept instead of busy waiting and hung the boot: the clock is also set
-from time_init(). This version is not tested yet.
+The same happens to uart0, now and then: it ran at 1.9 Mbaud instead of 115200
+and the Bluetooth chip did not answer.
+How tested: on an Asus K00F, switching between two values by hand. I2S: 30
+changes of 30 taken with the clock stopped, about half without, 6 of 10 with
+the stock method. uart0: 20 of 20 stopped, 19 of 20 without, and Bluetooth came
+back when the value was taken. The I2S part runs since the test image 6; the
+UART part is not tested in the kernel yet. A first version slept instead of
+busy waiting and hung the boot: the clocks are also set from time_init().
 
 diff --git a/drivers/clk/rockchip/clk-rk3188.c b/drivers/clk/rockchip/clk-rk3188.c
-index 318c8dd..4fa2cae 100644
+index 318c8dd..93bfc39 100644
 --- a/drivers/clk/rockchip/clk-rk3188.c
 +++ b/drivers/clk/rockchip/clk-rk3188.c
+@@ -411,28 +411,28 @@ static struct rockchip_clk_branch common_clk_branches[] __initdata = {
+ 			RK2928_CLKSEL_CON(13), 0, 7, DFLAGS,
+ 			RK2928_CLKGATE_CON(1), 8, GFLAGS),
+ 	COMPOSITE_FRACMUX(0, "uart0_frac", "uart0_pre", CLK_SET_RATE_PARENT,
+-			RK2928_CLKSEL_CON(17), 0,
++			RK2928_CLKSEL_CON(17), ROCKCHIP_FRAC_GATE_TO_SET,
+ 			RK2928_CLKGATE_CON(1), 9, GFLAGS,
+ 			&common_uart0_fracmux),
+ 	COMPOSITE_NOMUX(0, "uart1_pre", "uart_src", 0,
+ 			RK2928_CLKSEL_CON(14), 0, 7, DFLAGS,
+ 			RK2928_CLKGATE_CON(1), 10, GFLAGS),
+ 	COMPOSITE_FRACMUX(0, "uart1_frac", "uart1_pre", CLK_SET_RATE_PARENT,
+-			RK2928_CLKSEL_CON(18), 0,
++			RK2928_CLKSEL_CON(18), ROCKCHIP_FRAC_GATE_TO_SET,
+ 			RK2928_CLKGATE_CON(1), 11, GFLAGS,
+ 			&common_uart1_fracmux),
+ 	COMPOSITE_NOMUX(0, "uart2_pre", "uart_src", 0,
+ 			RK2928_CLKSEL_CON(15), 0, 7, DFLAGS,
+ 			RK2928_CLKGATE_CON(1), 12, GFLAGS),
+ 	COMPOSITE_FRACMUX(0, "uart2_frac", "uart2_pre", CLK_SET_RATE_PARENT,
+-			RK2928_CLKSEL_CON(19), 0,
++			RK2928_CLKSEL_CON(19), ROCKCHIP_FRAC_GATE_TO_SET,
+ 			RK2928_CLKGATE_CON(1), 13, GFLAGS,
+ 			&common_uart2_fracmux),
+ 	COMPOSITE_NOMUX(0, "uart3_pre", "uart_src", 0,
+ 			RK2928_CLKSEL_CON(16), 0, 7, DFLAGS,
+ 			RK2928_CLKGATE_CON(1), 14, GFLAGS),
+ 	COMPOSITE_FRACMUX(0, "uart3_frac", "uart3_pre", CLK_SET_RATE_PARENT,
+-			RK2928_CLKSEL_CON(20), 0,
++			RK2928_CLKSEL_CON(20), ROCKCHIP_FRAC_GATE_TO_SET,
+ 			RK2928_CLKGATE_CON(1), 15, GFLAGS,
+ 			&common_uart3_fracmux),
+ 
 @@ -726,7 +726,7 @@ static struct rockchip_clk_branch rk3188_clk_branches[] __initdata = {
  			RK2928_CLKSEL_CON(3), 0, 7, DFLAGS,
  			RK2928_CLKGATE_CON(0), 9, GFLAGS),

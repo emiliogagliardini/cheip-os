@@ -1,0 +1,518 @@
+media: i2c: add a driver for the ST25A sensor
+
+What: a small driver for the rear camera of the Asus K00F: one size (1600x1200),
+automatic exposure and white balance done by the sensor.
+Why: no driver in mainline and no public datasheet. The register values come
+from the GPL driver in the Asus kernel sources.
+How tested: the sensor answers on the K00F (chip ID 1b). No picture yet.
+
+diff --git a/drivers/media/i2c/Kconfig b/drivers/media/i2c/Kconfig
+index cdd7ba5..24097c5 100644
+--- a/drivers/media/i2c/Kconfig
++++ b/drivers/media/i2c/Kconfig
+@@ -745,6 +745,16 @@ config VIDEO_S5K6A3
+ 	  This is a V4L2 sensor driver for Samsung S5K6A3 raw
+ 	  camera sensor.
+ 
++config VIDEO_ST25A
++	tristate "ST25A sensor support"
++	depends on OF
++	help
++	  This is a driver for the ST25A 2 Mpixel camera sensor, the rear
++	  camera of the Asus MeMO Pad 10 (ME102A).
++
++	  To compile this driver as a module, choose M here: the
++	  module will be called st25a.
++
+ config VIDEO_VD55G1
+ 	tristate "ST VD55G1 sensor support"
+ 	select V4L2_CCI_I2C
+diff --git a/drivers/media/i2c/Makefile b/drivers/media/i2c/Makefile
+index 57cdd8d..811d698 100644
+--- a/drivers/media/i2c/Makefile
++++ b/drivers/media/i2c/Makefile
+@@ -134,6 +134,7 @@ obj-$(CONFIG_VIDEO_SAA7127) += saa7127.o
+ obj-$(CONFIG_VIDEO_SAA717X) += saa717x.o
+ obj-$(CONFIG_VIDEO_SAA7185) += saa7185.o
+ obj-$(CONFIG_VIDEO_SONY_BTF_MPX) += sony-btf-mpx.o
++obj-$(CONFIG_VIDEO_ST25A) += st25a.o
+ obj-$(CONFIG_VIDEO_ST_MIPID02) += st-mipid02.o
+ obj-$(CONFIG_VIDEO_TC358743) += tc358743.o
+ obj-$(CONFIG_VIDEO_TC358746) += tc358746.o
+diff --git a/drivers/media/i2c/st25a.c b/drivers/media/i2c/st25a.c
+new file mode 100644
+index 0000000..7c20602
+--- /dev/null
++++ b/drivers/media/i2c/st25a.c
+@@ -0,0 +1,471 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Driver for the ST25A 2 Mpixel camera sensor, as found on the back of the
++ * Asus MeMO Pad 10 (ME102A, "K00F")
++ *
++ * There is no public datasheet: the register values come from the GPL driver
++ * in the Asus kernel sources, which derives from the mt9m001 driver,
++ * Copyright (C) 2008 Guennadi Liakhovetski <kernel@pengutronix.de>
++ */
++
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/i2c.h>
++#include <linux/module.h>
++#include <linux/mod_devicetable.h>
++#include <linux/pm_runtime.h>
++#include <linux/regulator/consumer.h>
++#include <media/v4l2-async.h>
++#include <media/v4l2-device.h>
++#include <media/v4l2-subdev.h>
++
++#define ST25A_WIDTH		1600
++#define ST25A_HEIGHT		1200
++#define ST25A_CODE		MEDIA_BUS_FMT_YUYV8_2X8
++
++/* register 0x00 selects the bank, in every bank */
++#define ST25A_REG_BANK		0x00
++#define ST25A_REG_CHIP_ID	0x01	/* bank 0: 0x1b on the K00F, 0x1a in the Asus sources */
++
++struct st25a_reg {
++	u8 reg;
++	u8 val;
++};
++
++static const struct st25a_reg st25a_init_regs[] = {
++	{ 0x00, 0x00 }, { 0x03, 0x04 }, { 0x11, 0x32 },
++	{ 0x00, 0x01 }, { 0x03, 0x01 }, { 0x04, 0x50 }, { 0x08, 0x90 },
++	{ 0x0a, 0x20 }, { 0x10, 0x11 }, { 0x11, 0x33 }, { 0x12, 0x10 },
++	{ 0x14, 0x80 }, { 0x15, 0x00 }, { 0x16, 0xa9 }, { 0x17, 0x10 },
++	{ 0x18, 0x04 }, { 0x30, 0x00 }, { 0x39, 0x00 }, { 0x3a, 0x26 },
++	{ 0x3b, 0x00 }, { 0x3c, 0x00 }, { 0x3d, 0x00 }, { 0x3e, 0x1c },
++	{ 0x3f, 0x07 }, { 0x40, 0x03 }, { 0x41, 0x02 }, { 0x42, 0x20 },
++	{ 0x44, 0x07 }, { 0x45, 0x07 }, { 0x50, 0x00 }, { 0x51, 0x10 },
++	{ 0x52, 0x00 }, { 0x53, 0x00 }, { 0x54, 0x25 }, { 0x55, 0x25 },
++	{ 0x56, 0x10 },
++	{ 0x00, 0x02 }, { 0x10, 0x98 }, { 0x11, 0x10 }, { 0x12, 0x36 },
++	{ 0x13, 0x36 }, { 0x14, 0x36 }, { 0x15, 0x03 }, { 0x1a, 0x04 },
++	{ 0x1c, 0x01 }, { 0x1d, 0x00 }, { 0x1e, 0x14 }, { 0x1f, 0x00 },
++	{ 0x20, 0x30 }, { 0x26, 0x38 }, { 0x27, 0x01 }, { 0x28, 0x00 },
++	{ 0x29, 0x00 }, { 0x36, 0x9c }, { 0x40, 0x0a }, { 0x41, 0x0a },
++	{ 0x42, 0x00 }, { 0x43, 0x00 }, { 0x44, 0x00 }, { 0x45, 0x00 },
++	{ 0x46, 0x00 }, { 0x47, 0x00 }, { 0x4e, 0x20 }, { 0x55, 0x00 },
++	{ 0x56, 0x80 }, { 0x57, 0xe1 }, { 0x58, 0x1e }, { 0x59, 0xe6 },
++	{ 0x5a, 0xaa }, { 0x60, 0xff }, { 0x61, 0xff }, { 0x62, 0xff },
++	{ 0x63, 0xff }, { 0x64, 0xff }, { 0x65, 0xff }, { 0x66, 0x00 },
++	{ 0x67, 0x50 }, { 0x68, 0x50 }, { 0x69, 0x50 }, { 0x6a, 0x50 },
++	{ 0x6b, 0x00 }, { 0x6c, 0x06 }, { 0x6d, 0x80 }, { 0x76, 0xc2 },
++	{ 0x77, 0xff }, { 0x78, 0x10 }, { 0x7b, 0x20 },
++	{ 0x00, 0x03 }, { 0x10, 0xd3 }, { 0x11, 0x10 }, { 0x12, 0x80 },
++	{ 0x13, 0x80 }, { 0x14, 0x80 }, { 0x15, 0xbc }, { 0x16, 0x7e },
++	{ 0x17, 0xb0 }, { 0x18, 0x7c }, { 0x19, 0xbc }, { 0x1a, 0x7c },
++	{ 0x1b, 0xa0 }, { 0x1c, 0x7c }, { 0x1d, 0x94 }, { 0x1e, 0x2a },
++	{ 0x20, 0xd8 }, { 0x21, 0x70 }, { 0x22, 0x90 }, { 0x23, 0x70 },
++	{ 0x24, 0x90 }, { 0x25, 0x70 }, { 0x26, 0x90 }, { 0x27, 0x70 },
++	{ 0x28, 0x20 }, { 0x29, 0x05 }, { 0x2a, 0xb4 }, { 0x2b, 0xff },
++	{ 0x30, 0x00 }, { 0x31, 0x10 }, { 0x32, 0x00 }, { 0x33, 0x10 },
++	{ 0x34, 0x06 }, { 0x35, 0x30 }, { 0x36, 0x04 }, { 0x37, 0xa0 },
++	{ 0x40, 0x01 }, { 0x41, 0x04 }, { 0x42, 0x08 }, { 0x43, 0x10 },
++	{ 0x44, 0x13 }, { 0x45, 0x6b }, { 0x46, 0x82 }, { 0x50, 0xb0 },
++	{ 0x51, 0xc0 }, { 0x52, 0x80 }, { 0x53, 0x89 }, { 0x54, 0xab },
++	{ 0x55, 0x89 }, { 0x56, 0xab }, { 0x57, 0xa7 }, { 0x58, 0x91 },
++	{ 0x59, 0xa7 }, { 0x5a, 0x91 }, { 0x70, 0xf0 }, { 0x71, 0xd2 },
++	{ 0x72, 0x9c }, { 0x73, 0x8c }, { 0x74, 0x20 }, { 0x75, 0x30 },
++	{ 0x76, 0x08 }, { 0x77, 0x24 }, { 0x80, 0x00 }, { 0x81, 0xae },
++	{ 0x82, 0x90 }, { 0x83, 0x10 },
++	{ 0x00, 0x04 }, { 0x10, 0xff }, { 0x11, 0x1d }, { 0x12, 0x1d },
++	{ 0x13, 0xff }, { 0x14, 0x0f }, { 0x15, 0x01 }, { 0x40, 0x08 },
++	{ 0x41, 0x00 }, { 0x42, 0x00 }, { 0x43, 0x00 }, { 0x44, 0x0c },
++	{ 0x45, 0x04 }, { 0x46, 0x08 }, { 0x47, 0x00 }, { 0x48, 0x00 },
++	{ 0x49, 0x00 }, { 0x4a, 0x00 }, { 0x4b, 0x00 }, { 0x50, 0x32 },
++	{ 0x51, 0x20 }, { 0x52, 0x58 }, { 0x58, 0x80 }, { 0x59, 0x80 },
++	{ 0x5a, 0x80 }, { 0x60, 0x22 }, { 0x61, 0x33 }, { 0x62, 0x44 },
++	{ 0x63, 0x55 }, { 0x64, 0x66 }, { 0x65, 0x11 }, { 0x66, 0x22 },
++	{ 0x67, 0x33 }, { 0x68, 0x44 }, { 0x69, 0x55 }, { 0x6a, 0x21 },
++	{ 0x6b, 0x32 }, { 0x6c, 0x43 }, { 0x6d, 0x44 }, { 0x6e, 0x55 },
++	{ 0x6f, 0x00 }, { 0x70, 0xaf }, { 0x71, 0x80 }, { 0x72, 0xae },
++	{ 0x73, 0x12 }, { 0x74, 0xea }, { 0x75, 0x7a }, { 0x76, 0xdc },
++	{ 0x77, 0xfd }, { 0x78, 0xa7 }, { 0x79, 0x9d }, { 0x7a, 0x0c },
++	{ 0x7b, 0x3e }, { 0x7c, 0x26 }, { 0x80, 0x6f }, { 0x81, 0x79 },
++	{ 0x82, 0xbb }, { 0x83, 0x0b }, { 0x84, 0xf0 }, { 0x85, 0x7a },
++	{ 0x86, 0xd6 }, { 0x87, 0xf0 }, { 0x88, 0x9a }, { 0x89, 0xb7 },
++	{ 0x8a, 0x3b }, { 0x8b, 0x0d }, { 0x8c, 0x34 }, { 0x90, 0x2f },
++	{ 0x91, 0x59 }, { 0x92, 0xd8 }, { 0x93, 0x0e }, { 0x94, 0xe4 },
++	{ 0x95, 0x61 }, { 0x96, 0xfc }, { 0x97, 0xea }, { 0x98, 0xa7 },
++	{ 0x99, 0xb0 }, { 0x9a, 0x37 }, { 0x9b, 0x16 }, { 0x9c, 0x26 },
++	{ 0xa0, 0x00 }, { 0xa1, 0x0b }, { 0xa2, 0x1a }, { 0xa3, 0x34 },
++	{ 0xa4, 0x60 }, { 0xa5, 0x80 }, { 0xa6, 0x96 }, { 0xa7, 0xa8 },
++	{ 0xa8, 0xb6 }, { 0xa9, 0xc0 }, { 0xaa, 0xc8 }, { 0xab, 0xd8 },
++	{ 0xac, 0xe6 }, { 0xad, 0xf2 }, { 0xae, 0xf8 }, { 0xaf, 0xff },
++	{ 0xb0, 0x00 }, { 0xb1, 0x0b }, { 0xb2, 0x1a }, { 0xb3, 0x34 },
++	{ 0xb4, 0x60 }, { 0xb5, 0x80 }, { 0xb6, 0x96 }, { 0xb7, 0xa8 },
++	{ 0xb8, 0xb6 }, { 0xb9, 0xc0 }, { 0xba, 0xc8 }, { 0xbb, 0xd8 },
++	{ 0xbc, 0xe6 }, { 0xbd, 0xf2 }, { 0xbe, 0xf8 }, { 0xbf, 0xff },
++	{ 0xc0, 0x00 }, { 0xc1, 0x0b }, { 0xc2, 0x1a }, { 0xc3, 0x34 },
++	{ 0xc4, 0x60 }, { 0xc5, 0x80 }, { 0xc6, 0x96 }, { 0xc7, 0xa8 },
++	{ 0xc8, 0xb6 }, { 0xc9, 0xc0 }, { 0xca, 0xc8 }, { 0xcb, 0xd8 },
++	{ 0xcc, 0xe6 }, { 0xcd, 0xf2 }, { 0xce, 0xf8 }, { 0xcf, 0xff },
++	{ 0xd0, 0x00 },
++	{ 0x00, 0x05 }, { 0x30, 0x00 }, { 0x31, 0x02 }, { 0x32, 0x05 },
++	{ 0x33, 0x0a }, { 0x34, 0x18 }, { 0x35, 0x29 }, { 0x36, 0x3b },
++	{ 0x37, 0x4c }, { 0x38, 0x5d }, { 0x39, 0x6f }, { 0x3a, 0x81 },
++	{ 0x3b, 0xa2 }, { 0x3c, 0xc4 }, { 0x3d, 0xe4 }, { 0x3e, 0xf4 },
++	{ 0x3f, 0xff }, { 0x40, 0x60 }, { 0x41, 0x70 }, { 0x42, 0x78 },
++	{ 0x43, 0x7c }, { 0x44, 0x84 }, { 0x45, 0x88 }, { 0x46, 0x90 },
++	{ 0x47, 0xa0 }, { 0x48, 0x48 }, { 0x50, 0x60 }, { 0x51, 0x70 },
++	{ 0x52, 0x78 }, { 0x53, 0x7c }, { 0x54, 0x84 }, { 0x55, 0x88 },
++	{ 0x56, 0x90 }, { 0x57, 0xa0 }, { 0x58, 0x5c }, { 0x60, 0x18 },
++	{ 0x61, 0x04 }, { 0x62, 0x00 }, { 0x90, 0x00 }, { 0x94, 0x06 },
++	{ 0x95, 0x40 }, { 0x96, 0x04 }, { 0x97, 0xb0 }, { 0xc0, 0x25 },
++	{ 0xc1, 0x02 }, { 0xc2, 0x04 }, { 0xc3, 0x25 }, { 0xc4, 0x02 },
++	{ 0xc5, 0x04 },
++	{ 0x00, 0x06 }, { 0x10, 0xbe }, { 0x11, 0x10 }, { 0x12, 0x10 },
++	{ 0x13, 0x10 }, { 0x14, 0x10 }, { 0x15, 0x10 }, { 0x16, 0x20 },
++	{ 0x17, 0xff }, { 0x18, 0x0a }, { 0x19, 0x0a }, { 0x1a, 0x10 },
++	{ 0x1b, 0x00 }, { 0x1c, 0x3f }, { 0x1d, 0x3f }, { 0x1e, 0x00 },
++	{ 0x1f, 0x00 }, { 0x20, 0xcd }, { 0x21, 0x10 }, { 0x22, 0xff },
++	{ 0x23, 0x08 }, { 0x24, 0x00 }, { 0x25, 0x01 }, { 0x28, 0x80 },
++	{ 0x29, 0x80 }, { 0x30, 0x1c }, { 0x31, 0x1c }, { 0x32, 0x03 },
++	{ 0x33, 0x03 }, { 0x34, 0xff }, { 0x35, 0xff }, { 0x36, 0xff },
++	{ 0x37, 0x80 }, { 0x40, 0x26 }, { 0x41, 0x18 }, { 0x42, 0x20 },
++	{ 0x43, 0x02 }, { 0x44, 0x18 }, { 0x45, 0xff }, { 0x46, 0x00 },
++	{ 0x47, 0x02 }, { 0x48, 0x18 }, { 0x49, 0xff }, { 0x4a, 0x00 },
++	{ 0x4b, 0xff }, { 0x4c, 0xff }, { 0x4d, 0x00 }, { 0x4e, 0x00 },
++	{ 0x4f, 0x27 }, { 0x50, 0xe0 }, { 0x51, 0x89 }, { 0x52, 0x89 },
++	{ 0x53, 0x44 }, { 0x54, 0x73 }, { 0x55, 0x28 }, { 0x56, 0x08 },
++	{ 0x57, 0xea }, { 0x58, 0x18 }, { 0x59, 0xff }, { 0x5a, 0x20 },
++	{ 0x5b, 0x80 }, { 0x5c, 0x18 }, { 0x5d, 0xff }, { 0x5e, 0x20 },
++	{ 0x5f, 0x80 }, { 0x60, 0xff }, { 0x61, 0x80 }, { 0x62, 0x00 },
++	{ 0x63, 0x4d }, { 0x64, 0x4c },
++	{ 0x00, 0x01 }, { 0x03, 0x01 },
++};
++
++static const struct st25a_reg st25a_uxga_regs[] = {
++	{ 0x00, 0x01 }, { 0x04, 0x50 }, { 0x30, 0x00 }, { 0x16, 0xa9 },
++	{ 0x08, 0x90 }, { 0x0a, 0x20 }, { 0x39, 0x00 }, { 0x3a, 0x26 },
++	{ 0x3d, 0x00 }, { 0x3e, 0x1c }, { 0x60, 0x03 }, { 0x61, 0x0b },
++	{ 0x62, 0xfb }, { 0x63, 0x0d }, { 0x64, 0x23 }, { 0x65, 0x8b },
++	{ 0x66, 0xab }, { 0x67, 0x05 }, { 0x68, 0x4b }, { 0x69, 0x08 },
++	{ 0x6a, 0x48 }, { 0x6b, 0x0b }, { 0x6c, 0x45 }, { 0x6d, 0x13 },
++	{ 0x6e, 0x43 }, { 0x6f, 0x7d }, { 0x70, 0x23 }, { 0x71, 0xf8 },
++	{ 0x72, 0x83 }, { 0x73, 0x85 }, { 0x74, 0x05 }, { 0x75, 0x41 },
++	{ 0x76, 0xfb }, { 0x77, 0x08 }, { 0x78, 0x21 }, { 0x79, 0x88 },
++	{ 0x7a, 0x11 }, { 0x7b, 0x18 }, { 0x7c, 0x35 }, { 0x7d, 0x10 },
++	{ 0x7e, 0x33 }, { 0x7f, 0x00 }, { 0x80, 0xfd }, { 0x81, 0x00 },
++	{ 0x82, 0xfd }, { 0x83, 0x10 }, { 0x84, 0x35 },
++	{ 0x00, 0x02 }, { 0x36, 0x9c },
++	{ 0x00, 0x03 }, { 0x1d, 0x94 },
++	{ 0x00, 0x05 }, { 0x90, 0x00 }, { 0x94, 0x06 }, { 0x95, 0x40 },
++	{ 0x96, 0x04 }, { 0x97, 0xb0 },
++};
++
++static const char * const st25a_supply_names[] = { "vaa", "vdd" };
++
++struct st25a {
++	struct i2c_client *client;
++	struct v4l2_subdev sd;
++	struct media_pad pad;
++	struct clk *clk;
++	struct gpio_desc *reset;
++	struct gpio_desc *powerdown;
++	struct regulator_bulk_data supplies[ARRAY_SIZE(st25a_supply_names)];
++};
++
++static inline struct st25a *to_st25a(struct v4l2_subdev *sd)
++{
++	return container_of(sd, struct st25a, sd);
++}
++
++static int st25a_write_regs(struct st25a *st25a, const struct st25a_reg *regs,
++			    unsigned int num)
++{
++	for (unsigned int i = 0; i < num; i++) {
++		int ret = i2c_smbus_write_byte_data(st25a->client, regs[i].reg,
++						    regs[i].val);
++
++		if (ret < 0) {
++			dev_err(&st25a->client->dev,
++				"failed to write register %02x: %d\n",
++				regs[i].reg, ret);
++			return ret;
++		}
++	}
++
++	return 0;
++}
++
++static int st25a_power_on(struct device *dev)
++{
++	struct st25a *st25a = to_st25a(dev_get_drvdata(dev));
++	int ret;
++
++	ret = regulator_bulk_enable(ARRAY_SIZE(st25a->supplies),
++				    st25a->supplies);
++	if (ret)
++		return ret;
++
++	ret = clk_prepare_enable(st25a->clk);
++	if (ret) {
++		regulator_bulk_disable(ARRAY_SIZE(st25a->supplies),
++				       st25a->supplies);
++		return ret;
++	}
++
++	/* same order as the stock kernel, whose delays are longer */
++	usleep_range(5000, 6000);
++	gpiod_set_value_cansleep(st25a->powerdown, 0);
++	usleep_range(2000, 3000);
++	gpiod_set_value_cansleep(st25a->reset, 1);
++	usleep_range(10000, 11000);
++	gpiod_set_value_cansleep(st25a->reset, 0);
++	msleep(100);
++
++	return 0;
++}
++
++static int st25a_power_off(struct device *dev)
++{
++	struct st25a *st25a = to_st25a(dev_get_drvdata(dev));
++
++	gpiod_set_value_cansleep(st25a->reset, 1);
++	gpiod_set_value_cansleep(st25a->powerdown, 1);
++	clk_disable_unprepare(st25a->clk);
++	regulator_bulk_disable(ARRAY_SIZE(st25a->supplies), st25a->supplies);
++
++	return 0;
++}
++
++static int st25a_enable_streams(struct v4l2_subdev *sd,
++				struct v4l2_subdev_state *state, u32 pad,
++				u64 streams_mask)
++{
++	struct st25a *st25a = to_st25a(sd);
++	struct device *dev = &st25a->client->dev;
++	int ret;
++
++	ret = pm_runtime_resume_and_get(dev);
++	if (ret < 0)
++		return ret;
++
++	/* the sensor starts sending images as soon as it is set up */
++	ret = st25a_write_regs(st25a, st25a_init_regs,
++			       ARRAY_SIZE(st25a_init_regs));
++	if (!ret)
++		ret = st25a_write_regs(st25a, st25a_uxga_regs,
++				       ARRAY_SIZE(st25a_uxga_regs));
++	if (ret)
++		pm_runtime_put_sync(dev);
++
++	return ret;
++}
++
++static int st25a_disable_streams(struct v4l2_subdev *sd,
++				 struct v4l2_subdev_state *state, u32 pad,
++				 u64 streams_mask)
++{
++	pm_runtime_put_sync(&to_st25a(sd)->client->dev);
++
++	return 0;
++}
++
++static int st25a_enum_mbus_code(struct v4l2_subdev *sd,
++				struct v4l2_subdev_state *state,
++				struct v4l2_subdev_mbus_code_enum *code)
++{
++	if (code->index)
++		return -EINVAL;
++
++	code->code = ST25A_CODE;
++
++	return 0;
++}
++
++static int st25a_enum_frame_size(struct v4l2_subdev *sd,
++				 struct v4l2_subdev_state *state,
++				 struct v4l2_subdev_frame_size_enum *fse)
++{
++	if (fse->index || fse->code != ST25A_CODE)
++		return -EINVAL;
++
++	fse->min_width = ST25A_WIDTH;
++	fse->max_width = ST25A_WIDTH;
++	fse->min_height = ST25A_HEIGHT;
++	fse->max_height = ST25A_HEIGHT;
++
++	return 0;
++}
++
++static int st25a_init_state(struct v4l2_subdev *sd,
++			    struct v4l2_subdev_state *state)
++{
++	struct v4l2_mbus_framefmt *fmt = v4l2_subdev_state_get_format(state, 0);
++
++	fmt->width = ST25A_WIDTH;
++	fmt->height = ST25A_HEIGHT;
++	fmt->code = ST25A_CODE;
++	fmt->field = V4L2_FIELD_NONE;
++	fmt->colorspace = V4L2_COLORSPACE_SRGB;
++	fmt->ycbcr_enc = V4L2_YCBCR_ENC_601;
++	fmt->quantization = V4L2_QUANTIZATION_DEFAULT;
++	fmt->xfer_func = V4L2_XFER_FUNC_DEFAULT;
++
++	return 0;
++}
++
++static const struct v4l2_subdev_video_ops st25a_video_ops = {
++	.s_stream = v4l2_subdev_s_stream_helper,
++};
++
++static const struct v4l2_subdev_pad_ops st25a_pad_ops = {
++	.enum_mbus_code = st25a_enum_mbus_code,
++	.enum_frame_size = st25a_enum_frame_size,
++	.get_fmt = v4l2_subdev_get_fmt,
++	/* there is only one format */
++	.set_fmt = v4l2_subdev_get_fmt,
++	.enable_streams = st25a_enable_streams,
++	.disable_streams = st25a_disable_streams,
++};
++
++static const struct v4l2_subdev_ops st25a_subdev_ops = {
++	.video = &st25a_video_ops,
++	.pad = &st25a_pad_ops,
++};
++
++static const struct v4l2_subdev_internal_ops st25a_internal_ops = {
++	.init_state = st25a_init_state,
++};
++
++static int st25a_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct st25a *st25a;
++	int ret;
++
++	st25a = devm_kzalloc(dev, sizeof(*st25a), GFP_KERNEL);
++	if (!st25a)
++		return -ENOMEM;
++
++	st25a->client = client;
++
++	st25a->clk = devm_clk_get(dev, NULL);
++	if (IS_ERR(st25a->clk))
++		return dev_err_probe(dev, PTR_ERR(st25a->clk),
++				     "failed to get the clock\n");
++
++	for (unsigned int i = 0; i < ARRAY_SIZE(st25a->supplies); i++)
++		st25a->supplies[i].supply = st25a_supply_names[i];
++
++	ret = devm_regulator_bulk_get(dev, ARRAY_SIZE(st25a->supplies),
++				      st25a->supplies);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to get the supplies\n");
++
++	st25a->powerdown = devm_gpiod_get(dev, "powerdown", GPIOD_OUT_HIGH);
++	if (IS_ERR(st25a->powerdown))
++		return dev_err_probe(dev, PTR_ERR(st25a->powerdown),
++				     "failed to get the powerdown GPIO\n");
++
++	st25a->reset = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
++	if (IS_ERR(st25a->reset))
++		return dev_err_probe(dev, PTR_ERR(st25a->reset),
++				     "failed to get the reset GPIO\n");
++
++	v4l2_i2c_subdev_init(&st25a->sd, client, &st25a_subdev_ops);
++	st25a->sd.internal_ops = &st25a_internal_ops;
++	st25a->sd.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
++	st25a->sd.entity.function = MEDIA_ENT_F_CAM_SENSOR;
++	st25a->pad.flags = MEDIA_PAD_FL_SOURCE;
++
++	ret = media_entity_pads_init(&st25a->sd.entity, 1, &st25a->pad);
++	if (ret)
++		return ret;
++
++	ret = v4l2_subdev_init_finalize(&st25a->sd);
++	if (ret)
++		goto err_entity;
++
++	ret = st25a_power_on(dev);
++	if (ret)
++		goto err_subdev;
++
++	ret = i2c_smbus_write_byte_data(client, ST25A_REG_BANK, 0);
++	if (ret >= 0)
++		ret = i2c_smbus_read_byte_data(client, ST25A_REG_CHIP_ID);
++	if (ret < 0) {
++		dev_err_probe(dev, ret, "failed to read the chip ID\n");
++		goto err_power;
++	}
++
++	if (ret != 0x1a && ret != 0x1b) {
++		ret = dev_err_probe(dev, -ENODEV, "unknown chip ID %02x\n", ret);
++		goto err_power;
++	}
++
++	dev_info(dev, "ST25A sensor, chip ID %02x\n", ret);
++
++	pm_runtime_set_active(dev);
++	pm_runtime_enable(dev);
++	pm_runtime_idle(dev);
++
++	ret = v4l2_async_register_subdev_sensor(&st25a->sd);
++	if (ret) {
++		dev_err_probe(dev, ret, "failed to register\n");
++		goto err_pm;
++	}
++
++	return 0;
++
++err_pm:
++	pm_runtime_disable(dev);
++	if (pm_runtime_status_suspended(dev))
++		goto err_subdev;
++	pm_runtime_set_suspended(dev);
++err_power:
++	st25a_power_off(dev);
++err_subdev:
++	v4l2_subdev_cleanup(&st25a->sd);
++err_entity:
++	media_entity_cleanup(&st25a->sd.entity);
++
++	return ret;
++}
++
++static void st25a_remove(struct i2c_client *client)
++{
++	struct v4l2_subdev *sd = i2c_get_clientdata(client);
++	struct device *dev = &client->dev;
++
++	v4l2_async_unregister_subdev(sd);
++	v4l2_subdev_cleanup(sd);
++	media_entity_cleanup(&sd->entity);
++
++	pm_runtime_disable(dev);
++	if (!pm_runtime_status_suspended(dev)) {
++		st25a_power_off(dev);
++		pm_runtime_set_suspended(dev);
++	}
++}
++
++static DEFINE_RUNTIME_DEV_PM_OPS(st25a_pm_ops, st25a_power_off, st25a_power_on,
++				 NULL);
++
++static const struct of_device_id st25a_of_match[] = {
++	{ .compatible = "asus,st25a" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, st25a_of_match);
++
++static struct i2c_driver st25a_driver = {
++	.driver = {
++		.name = "st25a",
++		.of_match_table = st25a_of_match,
++		.pm = pm_ptr(&st25a_pm_ops),
++	},
++	.probe = st25a_probe,
++	.remove = st25a_remove,
++};
++module_i2c_driver(st25a_driver);
++
++MODULE_DESCRIPTION("ST25A camera sensor driver");
++MODULE_LICENSE("GPL");
