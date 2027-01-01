@@ -37,6 +37,8 @@ source="
 	0007-media-rkcif-fix-crash-without-mipi.patch
 	0008-media-mt9m114-fix-default-blanking.patch
 	0009-media-mt9m114-fix-start.patch
+	0010-media-i2c-add-ST25A.patch
+	0011-media-rkcif-two-sensors.patch
 "
 builddir="$srcdir/linux-$pkgver"
 

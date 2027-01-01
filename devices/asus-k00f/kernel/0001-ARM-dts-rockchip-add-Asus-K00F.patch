@@ -2,12 +2,13 @@ ARM: dts: rockchip: add Asus MeMO Pad 10 (K00F, ME102A SR2)
 
 What: device tree for the first boot: PMIC, display, microSD, USB gadget,
 volume keys, cover switch, touchscreen, Wi-Fi slot, audio, motion sensors, battery id,
-Bluetooth, GPU and front camera.
+Bluetooth, GPU and both cameras.
 Why: Linux has no description of this tablet.
 How tested: on a K00F. Display, microSD (reading), USB gadget, volume
-keys, cover switch, touchscreen, battery id, accelerometer, compass, speakers
-and headphones work; Wi-Fi and Bluetooth scan; the GPU is recognised. The front
-camera is not tested yet.
+keys, cover switch, touchscreen, battery id, accelerometer, compass, speakers,
+headphones, the internal microphone (IN3P) and the front camera work; Wi-Fi
+connects, Bluetooth pairs; the GPU is recognised. The rear camera answers on
+I2C, no picture yet. The headset microphone is not tested.
 Pins, I2C addresses and the display I/O voltage were compared with the stock kernel (WW 3.11.0.100) of a K00F.
 
 diff --git a/arch/arm/boot/dts/rockchip/Makefile b/arch/arm/boot/dts/rockchip/Makefile
@@ -24,10 +25,10 @@ index 716f554..4c596c3 100644
  	rk3188-radxarock.dtb \
 diff --git a/arch/arm/boot/dts/rockchip/rk3188-asus-k00f.dts b/arch/arm/boot/dts/rockchip/rk3188-asus-k00f.dts
 new file mode 100644
-index 0000000..d0f7f43
+index 0000000..b04ef2d
 --- /dev/null
 +++ b/arch/arm/boot/dts/rockchip/rk3188-asus-k00f.dts
-@@ -0,0 +1,723 @@
+@@ -0,0 +1,748 @@
 +// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 +/*
 + * Asus MeMO Pad 10 (ME102A, K00F), board revision "SR2"
@@ -213,9 +214,9 @@ index 0000000..d0f7f43
 +			"Headphones", "HPOL",
 +			"Headphones", "HPOR",
 +			"Internal Mic", "MICBIAS1",
-+			"IN1P", "Internal Mic",
++			"IN3P", "Internal Mic",
 +			"Headset Mic", "MICBIAS1",
-+			"IN3P", "Headset Mic";
++			"IN1P", "Headset Mic"; /* not verified */
 +
 +		simple-audio-card,cpu {
 +			sound-dai = <&i2s0>;
@@ -241,13 +242,26 @@ index 0000000..d0f7f43
 +
 +			port@0 {
 +				reg = <0>;
++				#address-cells = <1>;
++				#size-cells = <0>;
 +
-+				cif0_in: endpoint {
++				cif0_in: endpoint@0 {
++					reg = <0>;
 +					remote-endpoint = <&front_camera_out>;
 +					bus-type = <5>;
 +					bus-width = <8>;
 +					hsync-active = <1>;
 +					vsync-active = <1>;
++					pclk-sample = <1>;
++				};
++
++				cif0_in_rear: endpoint@1 {
++					reg = <1>;
++					remote-endpoint = <&rear_camera_out>;
++					bus-type = <5>;
++					bus-width = <8>;
++					hsync-active = <1>;
++					vsync-active = <0>;
 +					pclk-sample = <1>;
 +				};
 +			};
@@ -305,23 +319,6 @@ index 0000000..d0f7f43
 +};
 +
 +/* &emmc stays disabled: Android lives there and must not be touched */
-+
-+/* the rear camera (ST25A, no driver) shares the bus: keep it off it */
-+&gpio0 {
-+	rear-camera-reset-hog {
-+		gpio-hog;
-+		gpios = <RK_PB4 GPIO_ACTIVE_HIGH>;
-+		output-low;
-+		line-name = "rear-camera-reset";
-+	};
-+
-+	rear-camera-powerdown-hog {
-+		gpio-hog;
-+		gpios = <RK_PB5 GPIO_ACTIVE_HIGH>;
-+		output-high;
-+		line-name = "rear-camera-powerdown";
-+	};
-+};
 +
 +&gpio2 {
 +	/* 5 V for USB devices: off, the port is only a gadget for now */
@@ -517,6 +514,26 @@ index 0000000..d0f7f43
 +&i2c3 {
 +	status = "okay";
 +
++	rear-camera@35 {
++		compatible = "asus,st25a";
++		reg = <0x35>;
++		clocks = <&cru SCLK_CIF0>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&rear_camera_pins>;
++		powerdown-gpios = <&gpio0 RK_PB5 GPIO_ACTIVE_HIGH>;
++		reset-gpios = <&gpio0 RK_PB4 GPIO_ACTIVE_LOW>;
++		orientation = <1>;
++		vaa-supply = <&vcc28_cif>;
++		vdd-supply = <&vcc18_cif>;
++
++		port {
++			rear_camera_out: endpoint {
++				remote-endpoint = <&cif0_in_rear>;
++				bus-type = <5>;
++			};
++		};
++	};
++
 +	front-camera@5d {
 +		compatible = "onnn,mt9m114";
 +		reg = <0x5d>;
@@ -524,7 +541,7 @@ index 0000000..d0f7f43
 +		assigned-clock-rates = <24000000>;
 +		clocks = <&cru SCLK_CIF0>;
 +		pinctrl-names = "default";
-+		pinctrl-0 = <&cif0_clkout &front_camera_rst>;
++		pinctrl-0 = <&front_camera_rst>;
 +		reset-gpios = <&gpio3 RK_PB4 GPIO_ACTIVE_LOW>;
 +		orientation = <0>;
 +		vaa-supply = <&vcc28_cif>;
@@ -603,6 +620,10 @@ index 0000000..d0f7f43
 +};
 +
 +&pinctrl {
++	/* clock for both cameras, so neither of them can claim the pin */
++	pinctrl-names = "default";
++	pinctrl-0 = <&cif0_clkout>;
++
 +	pcfg_output_low: pcfg-output-low {
 +		output-low;
 +	};
@@ -626,6 +647,11 @@ index 0000000..d0f7f43
 +	camera {
 +		cif0_clkout: cif0-clkout {
 +			rockchip,pins = <3 RK_PB3 1 &pcfg_pull_none>;
++		};
++
++		rear_camera_pins: rear-camera-pins {
++			rockchip,pins = <0 RK_PB4 RK_FUNC_GPIO &pcfg_pull_none>,
++					<0 RK_PB5 RK_FUNC_GPIO &pcfg_pull_none>;
 +		};
 +
 +		front_camera_rst: front-camera-rst {
