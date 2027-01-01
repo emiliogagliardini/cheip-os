@@ -1,7 +1,10 @@
 # Asus MeMO Pad 10 (ME102A, K00F, asus-k00f)
 
-Status: **never booted**. The device tree is written from the Asus GPL
-sources; no function has been tried on the tablet.
+Status: **the kernel boots to the initramfs debug shell** (tested on one
+tablet on 2027-01-01). Display, touch, USB gadget, volume keys and reading a
+microSD work, and Wi-Fi finds networks. Cheip OS itself was never installed.
+The device tree is written from the Asus GPL sources and compared with the
+stock kernel.
 
 ## Which board
 
@@ -27,8 +30,8 @@ or `act8846` in the stock kernel.
 | microSD | dw_mmc, powered by LDO4 | in the device tree |
 | eMMC | Samsung 16 GB | disabled on purpose: Android stays there |
 | USB | DWC2 | gadget only |
-| Touch | Novatek NT11003 (i2c2, 0x01) | not yet: `novatek-nvt-ts` has the same report format but does not know this chip |
-| Wi-Fi, Bluetooth | RTL8723AS (stock module `8723as.ko`) | not yet: no mainline SDIO driver found |
+| Touch | Novatek NT11003 (i2c2, 0x01) | works, `novatek-nvt-ts` with a patch: no finger ids, raw range 2816x1728 |
+| Wi-Fi, Bluetooth | RTL8723BS (024c:b723, although the stock module is `8723as.ko`) | `r8723bs` finds networks, connecting not tested; Bluetooth not tested. Enable GPIO3 D0, reset GPIO3 D2, 1.8 V pins |
 | Audio | RT5639 (i2c4, 0x1c) | not yet |
 | Accelerometer, compass | KXTJ2 (0x0f), AK09911 (0x0c) | not yet |
 

@@ -5,21 +5,22 @@
   "pmos_device": "asus-k00f",
   "status": "port",
   "maintainer": "emiliogagliardini",
-  "works": [],
-  "missing": [
+  "works": [
     "display",
     "touch",
+    "usb"
+  ],
+  "missing": [
     "wifi",
     "bluetooth",
     "audio",
     "battery",
     "charging",
-    "usb",
     "gpu",
     "camera",
     "sensors",
     "suspend"
   ],
   "install": "manual",
-  "notes": "Rockchip RK3188 (4x Cortex-A9), 1 GB RAM, 16 GB eMMC, microSD, 1280x800. Only the SR2 board (Ricoh RC5T619 PMIC), not the ME102R (ACT8846). Mainline 6.18 kernel with a new device tree. First Rockchip port. Never booted yet."
+  "notes": "Rockchip RK3188 (4x Cortex-A9), 1 GB RAM, 16 GB eMMC, microSD, 1280x800. Only the SR2 board (Ricoh RC5T619 PMIC), not the ME102R (ACT8846). Mainline 6.18 kernel with a new device tree. First Rockchip port. Boots to the initramfs debug shell only; the whole system was never installed."
 }

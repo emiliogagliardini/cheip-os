@@ -7,7 +7,7 @@ url="https://postmarketos.org"
 license="MIT"
 arch="armv7"
 options="!check !archcheck"
-depends="postmarketos-base linux-asus-k00f mkbootimg"
+depends="postmarketos-base linux-asus-k00f linux-firmware-rtlwifi mkbootimg"
 makedepends="devicepkg-dev"
 source="deviceinfo"
 
