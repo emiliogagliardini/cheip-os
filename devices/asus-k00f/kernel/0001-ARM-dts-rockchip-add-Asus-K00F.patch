@@ -1,10 +1,11 @@
 ARM: dts: rockchip: add Asus MeMO Pad 10 (K00F, ME102A SR2)
 
 What: device tree for the first boot: PMIC, display, microSD, USB gadget,
-volume keys and cover switch.
+volume keys, cover switch, touchscreen and Wi-Fi slot.
 Why: Linux has no description of this tablet.
-How tested: compiled only, never booted. Pins, I2C addresses and the display
-I/O voltage were compared with the stock kernel (WW 3.11.0.100) of a K00F.
+How tested: display, microSD (reading), USB gadget and volume
+keys work on a K00F; touchscreen and Wi-Fi are not tested yet.
+Pins, I2C addresses and the display I/O voltage were compared with the stock kernel (WW 3.11.0.100) of a K00F.
 
 diff --git a/arch/arm/boot/dts/rockchip/Makefile b/arch/arm/boot/dts/rockchip/Makefile
 index 716f554..4c596c3 100644
@@ -20,10 +21,10 @@ index 716f554..4c596c3 100644
  	rk3188-radxarock.dtb \
 diff --git a/arch/arm/boot/dts/rockchip/rk3188-asus-k00f.dts b/arch/arm/boot/dts/rockchip/rk3188-asus-k00f.dts
 new file mode 100644
-index 0000000..76b1243
+index 0000000..2ab6359
 --- /dev/null
 +++ b/arch/arm/boot/dts/rockchip/rk3188-asus-k00f.dts
-@@ -0,0 +1,424 @@
+@@ -0,0 +1,483 @@
 +// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 +/*
 + * Asus MeMO Pad 10 (ME102A, K00F), board revision "SR2"
@@ -45,6 +46,7 @@ index 0000000..76b1243
 +
 +	aliases {
 +		mmc0 = &mmc0;
++		mmc1 = &mmc1;
 +	};
 +
 +	memory@60000000 {
@@ -164,6 +166,15 @@ index 0000000..76b1243
 +				remote-endpoint = <&lvds_out_panel>;
 +			};
 +		};
++	};
++
++	/* powers up the Realtek Wi-Fi and Bluetooth chip */
++	sdio_pwrseq: sdio-pwrseq {
++		compatible = "mmc-pwrseq-simple";
++		pinctrl-names = "default";
++		pinctrl-0 = <&wifi_pwr>;
++		post-power-on-delay-ms = <200>;
++		reset-gpios = <&gpio3 RK_PD0 GPIO_ACTIVE_LOW>;
 +	};
 +
 +	vcc_lcd: regulator-vcc-lcd {
@@ -356,6 +367,23 @@ index 0000000..76b1243
 +	};
 +};
 +
++&i2c2 {
++	clock-frequency = <400000>;
++	status = "okay";
++
++	touchscreen@1 {
++		compatible = "novatek,nt11003-ts";
++		reg = <0x01>;
++		interrupt-parent = <&gpio0>;
++		interrupts = <RK_PA7 IRQ_TYPE_EDGE_FALLING>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&tp_int &tp_rst>;
++		reset-gpios = <&gpio0 RK_PA0 GPIO_ACTIVE_LOW>;
++		vcc-supply = <&vcc_io>;
++		iovcc-supply = <&vcc_io>;
++	};
++};
++
 +&io_domains {
 +	/* the stock kernel sets the 1.8 V bit for the display pins */
 +	lcdc0-supply = <&vcc18_soc>;
@@ -370,6 +398,22 @@ index 0000000..76b1243
 +	pinctrl-names = "default";
 +	pinctrl-0 = <&sd0_clk>, <&sd0_cmd>, <&sd0_cd>, <&sd0_bus4>;
 +	vmmc-supply = <&vcc33_sd>;
++	status = "okay";
++};
++
++/* Wi-Fi */
++&mmc1 {
++	bus-width = <4>;
++	cap-sd-highspeed;
++	cap-sdio-irq;
++	keep-power-in-suspend;
++	mmc-pwrseq = <&sdio_pwrseq>;
++	no-mmc;
++	no-sd;
++	non-removable;
++	pinctrl-names = "default";
++	pinctrl-0 = <&sd1_clk>, <&sd1_cmd>, <&sd1_bus4>;
++	vmmc-supply = <&vcc33_wl>;
 +	status = "okay";
 +};
 +
@@ -413,6 +457,22 @@ index 0000000..76b1243
 +
 +		pmic_sleep: pmic-sleep {
 +			rockchip,pins = <0 RK_PA1 RK_FUNC_GPIO &pcfg_output_low>;
++		};
++	};
++
++	touchscreen {
++		tp_int: tp-int {
++			rockchip,pins = <0 RK_PA7 RK_FUNC_GPIO &pcfg_pull_up>;
++		};
++
++		tp_rst: tp-rst {
++			rockchip,pins = <0 RK_PA0 RK_FUNC_GPIO &pcfg_pull_none>;
++		};
++	};
++
++	wifi {
++		wifi_pwr: wifi-pwr {
++			rockchip,pins = <3 RK_PD0 RK_FUNC_GPIO &pcfg_pull_none>;
 +		};
 +	};
 +};

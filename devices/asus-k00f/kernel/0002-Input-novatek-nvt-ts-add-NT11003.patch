@@ -1,0 +1,58 @@
+Input: novatek-nvt-ts - add NT11003
+
+What: accept the chip id of the NT11003, without checking the wake type.
+Why: it is the touch controller of the Asus K00F. The Asus driver uses the
+same registers and the same 6 byte touch format.
+How tested: not tested yet; the wake type of the chip is not known.
+
+diff --git a/drivers/input/touchscreen/novatek-nvt-ts.c b/drivers/input/touchscreen/novatek-nvt-ts.c
+index 44b58e0..749d6c0 100644
+--- a/drivers/input/touchscreen/novatek-nvt-ts.c
++++ b/drivers/input/touchscreen/novatek-nvt-ts.c
+@@ -34,6 +34,9 @@
+ #define NVT_TS_MAX_TOUCHES		10
+ #define NVT_TS_MAX_SIZE			4096
+ 
++/* The wake type is not known: accept any */
++#define NVT_TS_WAKE_TYPE_ANY		0xff
++
+ #define NVT_TS_TOUCH_INVALID		0xff
+ #define NVT_TS_TOUCH_SLOT_SHIFT		3
+ #define NVT_TS_TOUCH_TYPE_MASK		GENMASK(2, 0)
+@@ -261,13 +264,15 @@ static int nvt_ts_probe(struct i2c_client *client)
+ 	if (width > NVT_TS_MAX_SIZE || height >= NVT_TS_MAX_SIZE ||
+ 	    data->max_touches > NVT_TS_MAX_TOUCHES ||
+ 	    irq_type >= ARRAY_SIZE(nvt_ts_irq_type) ||
+-	    data->buf[NVT_TS_PARAMS_WAKE_TYPE] != chip->wake_type ||
++	    (chip->wake_type != NVT_TS_WAKE_TYPE_ANY &&
++	     data->buf[NVT_TS_PARAMS_WAKE_TYPE] != chip->wake_type) ||
+ 	    data->buf[NVT_TS_PARAMS_CHIP_ID] != chip->chip_id) {
+ 		dev_err(dev, "Unsupported touchscreen parameters: %*ph\n",
+ 			NVT_TS_PARAMS_SIZE, data->buf);
+ 		return -EIO;
+ 	}
+ 
++	dev_dbg(dev, "Parameters: %*ph\n", NVT_TS_PARAMS_SIZE, data->buf);
+ 	dev_dbg(dev, "Detected %dx%d touchscreen with %d max touches\n",
+ 		width, height, data->max_touches);
+ 
+@@ -313,6 +318,11 @@ static int nvt_ts_probe(struct i2c_client *client)
+ 	return 0;
+ }
+ 
++static const struct nvt_ts_i2c_chip_data nvt_nt11003_ts_data = {
++	.wake_type = NVT_TS_WAKE_TYPE_ANY,
++	.chip_id = 0x03,
++};
++
+ static const struct nvt_ts_i2c_chip_data nvt_nt11205_ts_data = {
+ 	.wake_type = 0x05,
+ 	.chip_id = 0x05,
+@@ -324,6 +334,7 @@ static const struct nvt_ts_i2c_chip_data nvt_nt36672a_ts_data = {
+ };
+ 
+ static const struct of_device_id nvt_ts_of_match[] = {
++	{ .compatible = "novatek,nt11003-ts", .data = &nvt_nt11003_ts_data },
+ 	{ .compatible = "novatek,nt11205-ts", .data = &nvt_nt11205_ts_data },
+ 	{ .compatible = "novatek,nt36672a-ts", .data = &nvt_nt36672a_ts_data },
+ 	{ }
