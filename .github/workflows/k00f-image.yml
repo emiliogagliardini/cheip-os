@@ -1,0 +1,56 @@
+# Fork only, not for upstream: first test image of the Asus K00F. It stops in
+# the initramfs debug shell (screen, USB network and serial), no microSD needed.
+name: K00F test image
+on:
+  push:
+    branches: [ci/asus-k00f]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: pmbootstrap
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq git openssl python3 kpartx xz-utils zstd cpio device-tree-compiler
+          git clone -q --depth 1 https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git "$HOME/pmbootstrap"
+          python3 tools/patch_pmbootstrap.py "$HOME/pmbootstrap"
+          mkdir -p "$HOME/.local/bin"
+          ln -s "$HOME/pmbootstrap/pmbootstrap.py" "$HOME/.local/bin/pmbootstrap"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
+          sudo modprobe loop || true
+          yes "" | pmbootstrap init || true
+          pmbootstrap config user test
+          pmbootstrap config hostname k00f
+          echo "WORK=$(pmbootstrap config work)" >> "$GITHUB_ENV"
+          echo "APORTS=$(pmbootstrap config aports)" >> "$GITHUB_ENV"
+      - name: Debug shell in the kernel command line
+        run: |
+          C=devices/asus-k00f/kernel/config-additions
+          sed -i '/^CONFIG_CMDLINE=/s/"$/ pmos.debug-shell pmos.nosplash"/' $C
+          grep '^CONFIG_CMDLINE=.*pmos.debug-shell' $C
+      - name: Kernel and device packages
+        run: sh devices/asus-k00f/build.sh "$APORTS" "$PWD" || { tail -n 150 "$WORK/log.txt"; exit 1; }
+      - name: Install and export
+        run: |
+          pmbootstrap config ui none
+          pmbootstrap -y install --zap --password 147147 || { tail -n 150 "$WORK/log.txt"; exit 1; }
+          EXP=$(mktemp -d); pmbootstrap export "$EXP"; ls -lL "$EXP"
+          mkdir -p out; cp -L "$EXP/boot.img" out/k00f-test.img
+          sudo chown "$USER" out/k00f-test.img
+      - name: Rockchip id and checks
+        run: |
+          T=devices/asus-k00f/tools/rk-bootimg-id.py
+          python3 $T out/k00f-test.img && python3 $T --check out/k00f-test.img
+          (cd out && sha256sum k00f-test.img > k00f-test.img.sha256)
+          cat out/*.sha256; ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: k00f-test-image
+          path: out/
+          retention-days: 30
