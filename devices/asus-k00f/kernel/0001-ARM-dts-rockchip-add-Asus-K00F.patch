@@ -3,8 +3,9 @@ ARM: dts: rockchip: add Asus MeMO Pad 10 (K00F, ME102A SR2)
 What: device tree for the first boot: PMIC, display, microSD, USB gadget,
 volume keys, cover switch, touchscreen and Wi-Fi slot.
 Why: Linux has no description of this tablet.
-How tested: display, microSD (reading), USB gadget and volume
-keys work on a K00F; the Wi-Fi chip does not answer yet.
+How tested: display, microSD (reading), USB gadget, volume keys and
+touchscreen work on a K00F. Wi-Fi finds networks with the same pin settings
+done by hand; this version of its node is not tested yet.
 Pins, I2C addresses and the display I/O voltage were compared with the stock kernel (WW 3.11.0.100) of a K00F.
 
 diff --git a/arch/arm/boot/dts/rockchip/Makefile b/arch/arm/boot/dts/rockchip/Makefile
@@ -21,10 +22,10 @@ index 716f554..4c596c3 100644
  	rk3188-radxarock.dtb \
 diff --git a/arch/arm/boot/dts/rockchip/rk3188-asus-k00f.dts b/arch/arm/boot/dts/rockchip/rk3188-asus-k00f.dts
 new file mode 100644
-index 0000000..455a3ad
+index 0000000..011f906
 --- /dev/null
 +++ b/arch/arm/boot/dts/rockchip/rk3188-asus-k00f.dts
-@@ -0,0 +1,497 @@
+@@ -0,0 +1,505 @@
 +// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 +/*
 + * Asus MeMO Pad 10 (ME102A, K00F), board revision "SR2"
@@ -168,13 +169,17 @@ index 0000000..455a3ad
 +		};
 +	};
 +
-+	/* powers up the Realtek Wi-Fi and Bluetooth chip */
++	/*
++	 * RTL8723BS Wi-Fi and Bluetooth: D0 is the power enable, D2 the reset
++	 * (only in the Asus Wi-Fi code, not in the board file)
++	 */
 +	sdio_pwrseq: sdio-pwrseq {
 +		compatible = "mmc-pwrseq-simple";
 +		pinctrl-names = "default";
 +		pinctrl-0 = <&wifi_pwr>;
 +		post-power-on-delay-ms = <200>;
-+		reset-gpios = <&gpio3 RK_PD0 GPIO_ACTIVE_LOW>;
++		reset-gpios = <&gpio3 RK_PD0 GPIO_ACTIVE_LOW>,
++			      <&gpio3 RK_PD2 GPIO_ACTIVE_LOW>;
 +	};
 +
 +	vcc_lcd: regulator-vcc-lcd {
@@ -405,6 +410,9 @@ index 0000000..455a3ad
 +
 +/* Wi-Fi */
 +&mmc1 {
++	/* the loader leaves it at 6 MHz */
++	assigned-clocks = <&cru SCLK_SDIO>;
++	assigned-clock-rates = <37125000>;
 +	bus-width = <4>;
 +	cap-sd-highspeed;
 +	cap-sdio-irq;
@@ -486,7 +494,8 @@ index 0000000..455a3ad
 +		};
 +
 +		wifi_pwr: wifi-pwr {
-+			rockchip,pins = <3 RK_PD0 RK_FUNC_GPIO &pcfg_pull_none>;
++			rockchip,pins = <3 RK_PD0 RK_FUNC_GPIO &pcfg_pull_none>,
++					<3 RK_PD2 RK_FUNC_GPIO &pcfg_pull_none>;
 +		};
 +	};
 +};

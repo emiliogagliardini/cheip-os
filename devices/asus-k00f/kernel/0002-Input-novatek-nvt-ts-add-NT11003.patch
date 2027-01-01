@@ -3,8 +3,8 @@ Input: novatek-nvt-ts - add NT11003
 What: support the NT11003, which reports up to 10 touches without finger ids
 and in its own range (2816x1728) instead of pixels.
 Why: it is the touch controller of the Asus K00F.
-How tested: the parameters and the data format were read from a K00F (the four
-corners and up to three fingers are right); this code is not tested yet.
+How tested: on a K00F, taps in the four corners and drags with up to four
+fingers.
 
 diff --git a/drivers/input/touchscreen/novatek-nvt-ts.c b/drivers/input/touchscreen/novatek-nvt-ts.c
 index 44b58e0..bcffe34 100644

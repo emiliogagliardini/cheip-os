@@ -177,8 +177,8 @@ CONFIG_IPV6=y
 CONFIG_NETDEVICES=y
 CONFIG_TUN=m
 
-# Wi-Fi: Realtek SDIO. The Asus sources name both the 8723AS and the 8723BS;
-# Linux has a driver only for the second.
+# Wi-Fi: RTL8723BS (SDIO id 024c:b723, read from the chip), firmware
+# rtlwifi/rtl8723bs_nic.bin
 CONFIG_WIRELESS=y
 CONFIG_CFG80211=m
 CONFIG_RFKILL=m
