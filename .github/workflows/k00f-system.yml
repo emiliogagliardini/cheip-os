@@ -48,6 +48,19 @@ jobs:
           name: k00f-shell
           path: cheip-shell-armv7
           retention-days: 7
+  # the screen code only builds on Linux: its own tests, without stopping the image
+  drawing:
+    if: ${{ !inputs.shell_run }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq libinput-dev libgbm-dev libudev-dev libseat-dev libxkbcommon-dev libfontconfig-dev libegl-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          cp -r shell/vendor/i-slint-backend-linuxkms-1.19.1 "$RUNNER_TEMP/k" && cd "$RUNNER_TEMP/k"
+          cargo test --no-default-features --features renderer-software,libinput,noseat cursor_frames || cargo test --no-default-features --features renderer-software cursor_frames
   image:
     needs: shell
     if: ${{ !cancelled() && (needs.shell.result == 'success' || inputs.shell_run) }}
