@@ -1,0 +1,19 @@
+#!/bin/sh
+# Asus K00F: both cameras share one bus. Put the asked one on /dev/video0 and
+# print the only size it gives: the capture block does not scale.
+# The camera app calls it (CHEIP_CAMERA_SELECT) before it opens the camera.
+M="media-ctl -d /dev/media0"
+T=$($M -p) || exit 1
+r=$(echo "$T" | grep -oE 'st25a [0-9a-f-]+' | head -n 1)
+f=$(echo "$T" | grep -oE 'mt9m114 ifp [0-9a-f-]+' | head -n 1)
+case "$1" in
+front) on="\"$f\":1" off="\"$r\":0" cam=$f size=1288x968 ;;
+rear) on="\"$r\":0" off="\"$f\":1" cam=$r size=1600x1200 ;;
+*) exit 2 ;;
+esac
+[ -n "$cam" ] || exit 1
+$M -l "$off->\"rkcif-dvp0\":0[0]" 2>/dev/null
+$M -l "$on->\"rkcif-dvp0\":0[1]" >&2 || exit 1
+$M -V "\"rkcif-dvp0\":0[fmt:UYVY8_2X8/$size field:none]" >&2 || exit 1
+v4l2-ctl -d /dev/video0 --set-fmt-video=width=${size%x*},height=${size#*x},pixelformat=NV12 >&2 || exit 1
+echo "$size"

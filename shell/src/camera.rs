@@ -16,7 +16,10 @@
 //! read with v4l2src instead: the device names that node in its shell.env
 //! with CHEIP_CAMERA_DEV, for its rear camera (and CHEIP_CAMERA_ROTATE,
 //! degrees clockwise, when its frames do not come the way the device tree
-//! rotation says). CHEIP_CAMERA_TURN=90, 180 or 270 turns the pictures of
+//! rotation says). Where the front camera comes out of that same node too,
+//! CHEIP_CAMERA_SELECT names a program that puts "rear" or "front" on it and
+//! prints the size to ask for, as 1600x1200: a capture block that does not
+//! scale refuses any other (Asus K00F). CHEIP_CAMERA_TURN=90, 180 or 270 turns the pictures of
 //! every camera that much more, clockwise.
 
 use std::path::{Path, PathBuf};
@@ -126,6 +129,11 @@ pub fn list() -> Vec<CamInfo> {
     let rank = |c: &CamInfo| (c.front, c.lens_label() != "1×", c.id.clone());
     out.sort_by_key(rank);
     if let Some(dev) = std::env::var("CHEIP_CAMERA_DEV").ok().filter(|d| !d.is_empty() && Path::new(d).exists()) {
+        if selector().is_some() {
+            if let Some(c) = out.iter_mut().find(|c| c.front) {
+                c.dev = Some(dev.clone());
+            }
+        }
         if let Some(c) = out.iter_mut().find(|c| !c.front) {
             c.dev = Some(dev);
             // the module's ISP may already turn the frames: then the device
@@ -137,6 +145,30 @@ pub fn list() -> Vec<CamInfo> {
         }
     }
     out
+}
+
+/// The program that puts a camera on the shared capture node
+fn selector() -> Option<String> {
+    std::env::var("CHEIP_CAMERA_SELECT").ok().filter(|p| !p.is_empty() && Path::new(p).exists())
+}
+
+/// "1600x1200" as the selector prints it
+fn parse_size(t: &str) -> Option<(u32, u32)> {
+    let (w, h) = t.trim().split_once('x')?;
+    let (w, h) = (w.parse().ok()?, h.parse().ok()?);
+    (w > 0 && h > 0).then_some((w, h))
+}
+
+/// Put this camera on the capture node; the size it gives, None with no selector
+#[cfg(feature = "native")]
+fn select(cam: &CamInfo) -> Result<Option<(u32, u32)>, String> {
+    let Some(prog) = selector() else { return Ok(None) };
+    let side = if cam.front { "front" } else { "rear" };
+    let out = std::process::Command::new(&prog).arg(side).output().map_err(|e| format!("{prog}: {e}"))?;
+    match parse_size(&String::from_utf8_lossy(&out.stdout)) {
+        Some(size) if out.status.success() => Ok(Some(size)),
+        _ => Err(format!("{side} camera: {}", String::from_utf8_lossy(&out.stderr).trim())),
+    }
 }
 
 /// Whether the V4L2 subdevice has an absolute focus control
@@ -487,7 +519,10 @@ mod real {
         if let Some(dev) = &cam.dev {
             // the ISP's own format, scaled and converted on all the cores
             // (one core does ~8 fps at 1440x1080 on a Krait)
-            let desc = format!("v4l2src device={dev} ! videoscale n-threads=4 ! videoconvert n-threads=4");
+            let size = super::select(cam)?
+                .map(|(w, h)| format!("video/x-raw,width={w},height={h} ! "))
+                .unwrap_or_default();
+            let desc = format!("v4l2src device={dev} ! {size}videoscale n-threads=4 ! videoconvert n-threads=4");
             return gst::parse::bin_from_description(&desc, true).map(|b| b.upcast()).map_err(|e| format!("camera {dev}: {e}"));
         }
         let src = make("libcamerasrc")?;
@@ -678,6 +713,7 @@ mod real {
             let (mw, mh) = if cam.max.0 > 0 { cam.max } else { (1280, 960) };
             if cam.dev.is_some() {
                 // a camera with its own ISP gives its full size as it is
+                let (mw, mh) = super::select(cam)?.unwrap_or((mw, mh));
                 return Self::try_size(cam, mw, mh, settle, light);
             }
             // the software ISP leaves a few columns out at the edge: try the
@@ -745,8 +781,16 @@ mod real {
 
 #[cfg(test)]
 mod tests {
-    use super::{preview_size, turn, turned};
+    use super::{parse_size, preview_size, turn, turned};
     use image::imageops::{flip_horizontal, rotate180, rotate270, rotate90};
+
+    #[test]
+    fn selector_size_is_read() {
+        assert_eq!(parse_size("1600x1200\n"), Some((1600, 1200)));
+        assert_eq!(parse_size(""), None);
+        assert_eq!(parse_size("0x1200"), None);
+        assert_eq!(parse_size("error 5x"), None);
+    }
 
     #[test]
     fn a_device_can_turn_its_cameras() {

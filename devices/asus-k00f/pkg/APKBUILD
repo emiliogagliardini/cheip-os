@@ -13,6 +13,7 @@ source="
 	50-k00f-wifi.conf
 	asound.conf
 	k00f-audio.start
+	k00f-camera-select
 	k00f-camera.start
 	k00f-display.start
 	rtl8723bs_config.bin
@@ -24,6 +25,7 @@ package() {
 	install -Dm644 "$srcdir"/asound.conf "$pkgdir"/etc/asound.conf
 	install -Dm644 "$srcdir"/50-k00f-wifi.conf "$pkgdir"/etc/NetworkManager/conf.d/50-k00f-wifi.conf
 	install -Dm755 "$srcdir"/k00f-audio.start "$pkgdir"/etc/local.d/k00f-audio.start
+	install -Dm755 "$srcdir"/k00f-camera-select "$pkgdir"/usr/libexec/cheip/k00f-camera-select
 	install -Dm755 "$srcdir"/k00f-camera.start "$pkgdir"/etc/local.d/k00f-camera.start
 	install -Dm755 "$srcdir"/k00f-display.start "$pkgdir"/etc/local.d/k00f-display.start
 	# the linux-firmware file with the UART flow control bit off: with it the
