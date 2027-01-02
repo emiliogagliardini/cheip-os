@@ -8,12 +8,19 @@ on:
         description: The whole Cheip OS in place of the debug image
         type: boolean
         default: false
+      shell_run:
+        description: With system, the run to take the compiled shell from
+        type: string
+        default: ""
 permissions:
   contents: read
+  actions: read
 jobs:
   system:
     if: inputs.system
     uses: ./.github/workflows/k00f-system.yml
+    with:
+      shell_run: ${{ inputs.shell_run }}
   image:
     if: ${{ !inputs.system }}
     runs-on: ubuntu-24.04

@@ -5,8 +5,14 @@ name: K00F system image
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      shell_run:
+        description: Run that already holds the compiled shell, to skip it here
+        type: string
+        default: ""
 permissions:
   contents: read
+  actions: read
 env:
   CHEIP_ARCH: armv7
   CHEIP_CPU: cortex-a9
@@ -14,6 +20,7 @@ env:
   PMOS_PASSWORD: "147147"
 jobs:
   shell:
+    if: ${{ !inputs.shell_run }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
@@ -43,6 +50,7 @@ jobs:
           retention-days: 7
   image:
     needs: shell
+    if: ${{ !cancelled() && (needs.shell.result == 'success' || inputs.shell_run) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
@@ -51,6 +59,8 @@ jobs:
         with:
           name: k00f-shell
           path: prebuilt/
+          run-id: ${{ inputs.shell_run || github.run_id }}
+          github-token: ${{ github.token }}
       - name: The shell in the source
         run: |
           VER="$(tr -d ' \n' < RELEASE)"; echo "VER=$VER" >> "$GITHUB_ENV"
@@ -105,7 +115,7 @@ jobs:
           pmbootstrap -y install --zap --password "$PMOS_PASSWORD" --add cheip-device-asus-k00f || { tail -n 150 "$WORK/log.txt"; exit 1; }
           EXP=$(mktemp -d); pmbootstrap export "$EXP"; ls -lL "$EXP"
           mkdir -p out; sudo cp -L "$EXP/boot.img" out/k00f-boot.img
-          sudo cp -L "$EXP/asus-k00f.img" out/k00f-sd.img; sudo chown "$USER" out/*
+          sudo cp -L "$EXP/asus-k00f.img" out/k00f-sd.img; sudo chown "$(id -u):$(id -g)" out/*
       - name: Checks
         run: |
           T=devices/asus-k00f/tools/rk-bootimg-id.py
