@@ -1,0 +1,18 @@
+#!/usr/bin/python3
+# RK3188 bus priorities. The boot loader leaves the CPU at the highest one and
+# the display a step below, with a bandwidth limit: when the CPU draws a lot
+# the panel runs out of pixels and the picture glitches. Display first, with a
+# fixed priority, and the CPU last, as the panel is the one that cannot wait.
+# Registers of each port: +0x08 priority, +0x0c mode (0 fixed, 3 regulated)
+import mmap, os
+
+fd = os.open("/dev/mem", os.O_RDWR | os.O_SYNC)
+for page, offset, value in (
+    (0x1012A000, 0x008, 0),  # CPU0
+    (0x1012A000, 0x088, 0),  # CPU1 read
+    (0x1012A000, 0x108, 0),  # CPU1 write
+    (0x1012F000, 0x008, 15),  # LCDC0
+    (0x1012F000, 0x00C, 0),
+):
+    with mmap.mmap(fd, 4096, offset=page) as m, memoryview(m) as b, b.cast("I") as regs:
+        regs[offset // 4] = value

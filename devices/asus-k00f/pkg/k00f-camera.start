@@ -8,11 +8,5 @@ until [ -e /dev/media0 ] && media-ctl -d /dev/media0 -p 2>/dev/null | grep -q 's
 	sleep 1
 done
 sleep 1
-M="media-ctl -d /dev/media0"
-r=$($M -p | grep -oE 'st25a [0-9a-f-]+' | head -n 1)
-f=$($M -p | grep -oE 'mt9m114 ifp [0-9a-f-]+' | head -n 1)
-[ -n "$f" ] && $M -l "\"$f\":1->\"rkcif-dvp0\":0[0]"
-$M -l "\"$r\":0->\"rkcif-dvp0\":0[1]"
-$M -V "\"rkcif-dvp0\":0[fmt:UYVY8_2X8/1600x1200 field:none]"
-v4l2-ctl -d /dev/video0 --set-fmt-video=width=1600,height=1200,pixelformat=NV12
+/usr/libexec/cheip/k00f-camera-select rear
 ) > /var/log/k00f-camera.txt 2>&1 &

@@ -6,13 +6,16 @@ pkgdesc="Cheip OS: Asus K00F device settings"
 url="https://github.com/cheipstudio-cmyk/cheip-os"
 arch="noarch"
 license="GPL-3.0-or-later"
-depends="cheip-shell alsa-utils v4l-utils"
+depends="cheip-shell alsa-utils python3 v4l-utils"
 options="!check"
 install="$pkgname.post-install"
 source="
+	50-k00f-wifi.conf
 	asound.conf
 	k00f-audio.start
+	k00f-camera-select
 	k00f-camera.start
+	k00f-display.start
 	rtl8723bs_config.bin
 	shell.env
 "
@@ -20,8 +23,11 @@ source="
 package() {
 	install -Dm644 "$srcdir"/shell.env "$pkgdir"/var/lib/cheip/shell.env
 	install -Dm644 "$srcdir"/asound.conf "$pkgdir"/etc/asound.conf
+	install -Dm644 "$srcdir"/50-k00f-wifi.conf "$pkgdir"/etc/NetworkManager/conf.d/50-k00f-wifi.conf
 	install -Dm755 "$srcdir"/k00f-audio.start "$pkgdir"/etc/local.d/k00f-audio.start
+	install -Dm755 "$srcdir"/k00f-camera-select "$pkgdir"/usr/libexec/cheip/k00f-camera-select
 	install -Dm755 "$srcdir"/k00f-camera.start "$pkgdir"/etc/local.d/k00f-camera.start
+	install -Dm755 "$srcdir"/k00f-display.start "$pkgdir"/etc/local.d/k00f-display.start
 	# the linux-firmware file with the UART flow control bit off: with it the
 	# Bluetooth chip stops answering after a few idle seconds
 	install -Dm644 "$srcdir"/rtl8723bs_config.bin \

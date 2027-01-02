@@ -59,8 +59,18 @@ fn mount_matrix(dir: &std::path::Path) -> [[f32; 3]; 3] {
 /// The mount matrix under the names that are read as they are: in_mount_matrix,
 /// or mount_matrix (st_accel, so ST's chips and Silan's SC7A20; st_lsm6dsx and
 /// InvenSense's inv_icm426xx and inv_icm45600)
+///
+/// A device whose tree gives the kxcjk-1013 chip a standard matrix says so
+/// with CHEIP_ACCEL_STANDARD=1 in shell.env (Asus K00F): all four sides work
 fn standard_matrix(dir: &std::path::Path) -> Option<std::path::PathBuf> {
-    ["in_mount_matrix", "mount_matrix"].iter().map(|n| dir.join(n)).find(|p| p.exists())
+    let standard = std::env::var("CHEIP_ACCEL_STANDARD").is_ok_and(|v| v == "1");
+    standard_matrix_in(dir, standard)
+}
+
+fn standard_matrix_in(dir: &std::path::Path, kionix: bool) -> Option<std::path::PathBuf> {
+    let names: &[&str] =
+        if kionix { &["in_mount_matrix", "mount_matrix", "in_accel_mount_matrix"] } else { &["in_mount_matrix", "mount_matrix"] };
+    names.iter().map(|n| dir.join(n)).find(|p| p.exists())
 }
 
 /// The chip's mount matrix, and whether the device tree turned it: then the
@@ -408,7 +418,7 @@ pub fn apply(ui: &AppWindow, on: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{by_hand, chip, orientation, roll, IDENTITY};
+    use super::{by_hand, chip, orientation, roll, standard_matrix_in, IDENTITY};
 
     #[test]
     fn matrix_of_st_accel_is_read() {
@@ -422,6 +432,18 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(turned, ([[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]], true));
         assert_eq!(plain, (IDENTITY, false));
+    }
+
+    #[test]
+    fn kionix_matrix_is_standard_only_when_asked() {
+        let dir = std::env::temp_dir().join(format!("cheip-kionix-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("in_accel_mount_matrix");
+        std::fs::write(&file, "-1, 0, 0; 0, 1, 0; 0, 0, -1\n").unwrap();
+        let (lumia, asked) = (standard_matrix_in(&dir, false), standard_matrix_in(&dir, true));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(lumia, None);
+        assert_eq!(asked, Some(file));
     }
 
     #[test]

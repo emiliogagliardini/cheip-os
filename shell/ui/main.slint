@@ -153,6 +153,9 @@ export component AppWindow inherits Window {
     property <bool> controls-moving: controls-slide.visible && !root.under-controls;
     // On-screen keyboard: open while a text field has focus, apps shrink above it
     property <bool> kb-open: TextInputInterface.text-input-focused || (Shell.wl-app && Shell.wl-kb && Shell.app-open) || (Shell.app-open && Shell.app-id == "code" && CodeG.typing);
+    // Where hidden panels wait, past every edge: the same place upright and on
+    // the side. Parked at root.height they slid across the screen at every turn
+    property <length> parked: max(root.width, root.height);
     property <length> kb-h: root.kb-open ? kb.height : 0px;
     // Landscape on a phone: the three buttons move to a rail on the right
     // (as Android does), the apps get the width minus the rail. A tablet on
@@ -850,7 +853,7 @@ export component AppWindow inherits Window {
 
     lock := LockScreen {
         width: root.width; height: root.height;
-        y: Shell.screen == ScreenId.lock ? 0px : -root.height;
+        y: Shell.screen == ScreenId.lock ? 0px : -root.parked;
         animate y { duration: Theme.slow; easing: Theme.ease; }
         visible: root.awake && self.y > -root.height + 0.5px;
     }
@@ -872,7 +875,7 @@ export component AppWindow inherits Window {
 
     call := CallOverlay {
         width: root.width; height: root.height;
-        y: (Phone.in-call || Phone.incoming) ? 0px : root.height;
+        y: (Phone.in-call || Phone.incoming) ? 0px : root.parked;
         animate y { duration: Theme.slow; easing: Theme.ease; }
         visible: self.y < root.height - 0.5px;
     }
@@ -916,7 +919,7 @@ export component AppWindow inherits Window {
 
     alarm := AlarmOverlay {
         width: root.width; height: root.height;
-        y: Clock.ringing ? 0px : root.height;
+        y: Clock.ringing ? 0px : root.parked;
         animate y { duration: Theme.slow; easing: Theme.ease; }
         visible: self.y < root.height - 0.5px;
     }
@@ -1019,7 +1022,7 @@ export component AppWindow inherits Window {
         done => { kb-sink.focus(); Shell.wl-kb = false; }
         compact: root.width > root.height && root.height < 500px;
         width: root.width;
-        y: root.kb-open ? root.height - self.height - (root.unlocked ? root.nav-h : 0px) : root.height;
+        y: root.kb-open ? root.height - self.height - (root.unlocked ? root.nav-h : 0px) : root.parked;
         animate y { duration: Theme.fast; easing: Theme.ease; }
         visible: self.y < root.height - 0.5px;
     }
