@@ -11,14 +11,14 @@
     "usb",
     "audio",
     "battery",
-    "sensors"
-  ],
-  "missing": [
+    "sensors",
     "wifi",
     "bluetooth",
+    "camera"
+  ],
+  "missing": [
     "charging",
     "gpu",
-    "camera",
     "suspend"
   ],
   "install": "manual",

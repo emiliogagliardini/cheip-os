@@ -1,0 +1,34 @@
+#!/bin/sh
+# Asus K00F: RT5639 codec paths for speakers, headphones and the internal
+# microphone (IN3P), and a software "Master" volume over both outputs.
+(
+i=0
+until grep -q K00F /proc/asound/cards 2>/dev/null; do
+	i=$((i + 1)); [ $i -gt 30 ] && exit 0
+	sleep 1
+done
+C=$(awk '/K00F/ { print $1; exit }' /proc/asound/cards)
+s() { amixer -q -D "hw:$C" cset name="$1" "$2" || echo "failed: $1"; }
+for c in L R; do
+	s "Stereo DAC MIX$c DAC ${c}1 Switch" 1
+	s "SPK MIX$c DAC ${c}1 Switch" 1
+	s "SPO$c MIX SPKVOL $c Switch" 1
+	s "Speaker $c Playback Switch" 1
+	s "OUT MIX$c DAC ${c}1 Switch" 1
+	s "HP $c Playback Switch" 1
+	s "RECMIX$c BST3 Switch" 1
+	s "Stereo ADC MIX$c ADC1 Switch" 1
+	s "Stereo ADC MIX$c ADC2 Switch" 0
+done
+s "DAC1 Playback Volume" 175,175
+s "HPO MIX HPVOL Switch" 1
+s "Speaker Channel Switch" 1,1
+s "HP Channel Switch" 1,1
+s "Speaker Playback Volume" 27,27
+s "HP Playback Volume" 20,20
+s "IN3 Boost" 5
+s "ADC Capture Switch" 1,1
+s "ADC Capture Volume" 60,60
+# one short play creates the Master control, so the volume slider finds it
+aplay -q -D default -f S16_LE -r 48000 -c 2 -d 1 /dev/zero
+) > /var/log/k00f-audio.txt 2>&1 &

@@ -2,8 +2,9 @@
 
 Status: **the kernel boots to the initramfs debug shell** (tested on one
 tablet on 2027-01-01). Display, touch, USB gadget, all the keys, cover switch,
-microSD (reading), battery readings, motion sensors, speakers and headphones
-work. Wi-Fi and Bluetooth find networks and devices; connecting was not tried.
+microSD (reading), battery readings, motion sensors, speakers, headphones, the
+internal microphone and the front camera work. Wi-Fi connects, Bluetooth pairs
+with a phone. The rear camera has a new driver and takes pictures with the right colours.
 The GPU is recognised, nothing was drawn with it yet. Cheip OS itself was never
 installed.
 
@@ -32,8 +33,9 @@ or `act8846` in the stock kernel.
 | eMMC | Samsung 16 GB | disabled on purpose: Android stays there |
 | USB | DWC2 | gadget only |
 | Touch | Novatek NT11003 (i2c2, 0x01) | works, `novatek-nvt-ts` with a patch: no finger ids, raw range 2816x1728 |
-| Wi-Fi, Bluetooth | RTL8723BS (024c:b723, although the stock module is `8723as.ko`) | `r8723bs` and `hci_uart` (uart0) scan, connecting not tested. Power GPIO3 D0, reset GPIO3 D2, Bluetooth GPIO3 D1, 1.8 V pins |
-| Audio | RT5639 (i2c4, 0x1c) | speakers, headphones and jack detection work; microphones not tested. Needs the clock patch: without it the sound can play too fast |
+| Wi-Fi, Bluetooth | RTL8723BS (024c:b723, although the stock module is `8723as.ko`) | `r8723bs` connects, `hci_uart` (uart0) pairs. Bluetooth needs the clock patch (else uart0 may run at a wrong speed) and our `rtl8723bs_config.bin` without flow control (else it stops answering when idle). Power GPIO3 D0, reset GPIO3 D2, Bluetooth GPIO3 D1, 1.8 V pins |
+| Audio | RT5639 (i2c4, 0x1c) | speakers, headphones and jack detection work; internal microphone on IN3P, headset microphone not tested. Needs the clock patch: without it the sound can play too fast |
+| Cameras | front MT9M114 (i2c3, 0x5d), rear ST25A (i2c3, 0x35), same 8 bit bus | front works, 20 starts of 20; rear takes pictures. `rkcif` backported, with RK3188 support |
 | Accelerometer, compass | KXTJ2 (0x0f), AK09911 (0x0c) | both answer; compass axes not checked |
 
 Checked against the stock kernel (WW 3.11.0.100) of one tablet: volume keys,
@@ -70,6 +72,21 @@ The stock images have a Rockchip id (SHA-1 over more fields than Android's).
 
 `build.sh <pmaports-dir> <repo-dir>`, then `pmbootstrap install`,
 `pmbootstrap export` and `tools/rk-bootimg-id.py boot.img`.
+
+## Device package
+
+`pkg/` sets what the shared system cannot guess:
+
+- `shell.env`: drawing on the CPU, scale 1.1, the rear camera's capture node.
+- `k00f-audio.start`: codec paths of speakers, headphones and microphone. The
+  speakers do not mute by themselves when headphones are plugged in yet.
+- `asound.conf`: several programs at once, and a software `Master` volume.
+- `k00f-camera.start`: routes the rear camera to the capture node. The camera
+  app cannot use the front one yet: libcamera has no pipeline for `rkcif`.
+- `rtl8723bs_config.bin`: Bluetooth settings without flow control.
+
+The shell must be built with `CHEIP_CPU=cortex-a9`. The common armv7 updates
+are built for the Cortex-A7 and would not start here.
 
 ## Install
 

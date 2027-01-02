@@ -4,7 +4,7 @@ What: accept two endpoints on the DVP port, link one sensor at a time and use
 the signal polarity of the linked one. Create the device nodes as each sensor
 shows up, so a missing one does not take the other away.
 Why: the two cameras of the Asus K00F share the same bus.
-How tested: not yet.
+How tested: on an Asus K00F, pictures from the rear and then the front camera.
 
 diff --git a/drivers/media/platform/rockchip/rkcif/rkcif-common.h b/drivers/media/platform/rockchip/rkcif/rkcif-common.h
 index 08a2134..efa974b 100644

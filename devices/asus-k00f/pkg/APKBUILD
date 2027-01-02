@@ -6,12 +6,26 @@ pkgdesc="Cheip OS: Asus K00F device settings"
 url="https://github.com/cheipstudio-cmyk/cheip-os"
 arch="noarch"
 license="GPL-3.0-or-later"
-depends="cheip-shell"
+depends="cheip-shell alsa-utils v4l-utils"
 options="!check"
-source="shell.env"
+install="$pkgname.post-install"
+source="
+	asound.conf
+	k00f-audio.start
+	k00f-camera.start
+	rtl8723bs_config.bin
+	shell.env
+"
 
 package() {
 	install -Dm644 "$srcdir"/shell.env "$pkgdir"/var/lib/cheip/shell.env
+	install -Dm644 "$srcdir"/asound.conf "$pkgdir"/etc/asound.conf
+	install -Dm755 "$srcdir"/k00f-audio.start "$pkgdir"/etc/local.d/k00f-audio.start
+	install -Dm755 "$srcdir"/k00f-camera.start "$pkgdir"/etc/local.d/k00f-camera.start
+	# the linux-firmware file with the UART flow control bit off: with it the
+	# Bluetooth chip stops answering after a few idle seconds
+	install -Dm644 "$srcdir"/rtl8723bs_config.bin \
+		"$pkgdir"/usr/lib/firmware/updates/rtl_bt/rtl8723bs_config.bin
 }
 
 # filled by `pmbootstrap checksum`
