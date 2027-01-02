@@ -498,6 +498,16 @@ pub fn save_jpeg(w: u32, h: u32, rgba: Vec<u8>, rot: u32, dst: &Path) -> Result<
     Ok((t.width(), t.height(), t.into_raw()))
 }
 
+/// The preview of a CHEIP_CAMERA_DEV node
+#[cfg_attr(not(feature = "native"), allow(dead_code))]
+const DEV_PREVIEW: (u32, u32) = (1280, 960);
+
+/// CHEIP_CAMERA_PREVIEW ("640x480"): for a slow CPU that draws the preview itself
+#[cfg_attr(not(feature = "native"), allow(dead_code))]
+fn env_preview(wanted: Option<&str>) -> (u32, u32) {
+    wanted.and_then(parse_size).unwrap_or(DEV_PREVIEW)
+}
+
 #[cfg(feature = "native")]
 pub use real::{Preview, Rec, Still};
 
@@ -602,7 +612,12 @@ mod real {
             let src = source(cam)?;
             let caps = make("capsfilter")?;
             // a CHEIP_CAMERA_DEV node is scaled by its own pipeline
-            let (w, h) = if cam.dev.is_some() { (1280, 960) } else { super::preview_size(cam.max) };
+            let (w, h) = match &rec {
+                _ if cam.dev.is_none() => super::preview_size(cam.max),
+                // the preview alone can be smaller: a recording takes these frames too
+                None => super::env_preview(std::env::var("CHEIP_CAMERA_PREVIEW").ok().as_deref()),
+                Some(_) => super::DEV_PREVIEW,
+            };
             caps.set_property("caps", rgba_caps(w, h));
             let sink = appsink(move |w, h, data| {
                 let (w, h, data) = turn(w, h, data, rot, mirror);
@@ -797,7 +812,7 @@ mod real {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_size, preview_size, turn, turned};
+    use super::{env_preview, parse_size, preview_size, turn, turned};
     use image::imageops::{flip_horizontal, rotate180, rotate270, rotate90};
 
     #[test]
@@ -806,6 +821,9 @@ mod tests {
         assert_eq!(parse_size(""), None);
         assert_eq!(parse_size("0x1200"), None);
         assert_eq!(parse_size("error 5x"), None);
+        assert_eq!(env_preview(Some("640x480")), (640, 480));
+        assert_eq!(env_preview(Some("small")), (1280, 960));
+        assert_eq!(env_preview(None), (1280, 960));
     }
 
     #[test]

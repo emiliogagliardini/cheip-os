@@ -1301,7 +1301,7 @@ export component SettingsApp inherits Rectangle {
     }
     Rectangle {
         property <length> sh: min(root.height * 0.8, 150px + Sys.standby-apps.length * 56px);
-        y: Sys.standby-sheet ? root.height - self.sh : root.height + 8px;
+        y: Sys.standby-sheet ? root.height - self.sh : max(root.width, root.height) + 8px;
         animate y { duration: 340ms * Theme.pace; easing: cubic-bezier(0.2, 0.9, 0.25, 1); }
         visible: self.y < root.height;
         height: self.sh; width: root.width;
@@ -1392,7 +1392,7 @@ export component SettingsApp inherits Rectangle {
     }
     Rectangle {
         property <length> sh: min(root.height * 0.75, 96px + Settings.choice-items.length * 56px);
-        y: Settings.choice-open ? root.height - self.sh : root.height + 8px;
+        y: Settings.choice-open ? root.height - self.sh : max(root.width, root.height) + 8px;
         animate y { duration: 340ms * Theme.pace; easing: cubic-bezier(0.2, 0.9, 0.25, 1); }
         visible: self.y < root.height;
         height: self.sh; width: root.width;

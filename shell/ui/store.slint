@@ -356,14 +356,14 @@ export component StoreApp inherits Rectangle {
     }
     }
     UpdatesPage {
-        x: StoreG.updates-open ? root.lx : root.width;
+        x: StoreG.updates-open ? root.lx : max(root.width, root.height);
         animate x { duration: Theme.spatial; easing: Theme.ease; }
         width: root.cw; height: root.height;
         visible: self.x < root.width - 1px;
     }
     // the app page slides in from the right (over the updates page too)
     AppPage {
-        x: StoreG.detail-open ? root.lx : root.width;
+        x: StoreG.detail-open ? root.lx : max(root.width, root.height);
         animate x { duration: Theme.spatial; easing: Theme.ease; }
         width: root.cw; height: root.height;
         visible: self.x < root.width - 1px;

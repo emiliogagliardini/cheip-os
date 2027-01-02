@@ -19,6 +19,7 @@ pub struct SoftwareRendererAdapter {
     presenter: Arc<dyn crate::display::Presenter>,
     size: PhysicalWindowSize,
     shadow: Option<RefCell<Shadow>>,
+    pipeline: Option<RefCell<Pipeline>>,
 }
 
 /// Cheip OS: the picture drawn in ordinary memory, then copied to the display's
@@ -30,47 +31,129 @@ struct Shadow {
     /// u32, so that every pixel format finds its alignment
     pixels: Vec<u32>,
     valid: bool,
-    /// The areas changed by the last frames, the newest first
-    history: std::collections::VecDeque<Vec<(i32, i32, i32, i32)>>,
+    history: History,
 }
 
-/// The oldest buffer that is brought up to date with the changes alone
-const SHADOW_HISTORY: usize = 3;
+type Area = (i32, i32, i32, i32);
 
-impl Shadow {
-    fn frame_drawn(&mut self, damage: Vec<(i32, i32, i32, i32)>) {
-        self.valid = true;
-        self.history.push_front(damage);
-        self.history.truncate(SHADOW_HISTORY);
+/// The areas changed by the last frames, the newest first
+#[derive(Default)]
+struct History(std::collections::VecDeque<Vec<Area>>);
+
+/// The oldest buffer that is brought up to date with the changes alone
+const HISTORY: usize = 3;
+
+impl History {
+    fn push(&mut self, damage: Vec<Area>) {
+        self.0.push_front(damage);
+        self.0.truncate(HISTORY);
     }
 
-    /// Brings a buffer drawn `age` frames ago up to date (0: never drawn)
-    fn copy_to(&self, target: &mut [u8], age: u8, pitch: usize, bytes_per_pixel: usize) {
-        let source: &[u8] = bytemuck::cast_slice(&self.pixels);
-        let source = &source[..target.len()];
+    /// What a buffer drawn `age` frames ago lacks; None: everything
+    fn since(&self, age: u8) -> Option<Vec<Area>> {
         let age = age as usize;
-        if age == 0 || age > self.history.len() || pitch == 0 {
-            target.copy_from_slice(source);
-            return;
+        if age == 0 || age > self.0.len() {
+            return None;
         }
-        let (columns, rows) = (pitch / bytes_per_pixel, target.len() / pitch);
-        for (i, &(x, y, w, h)) in self.history.iter().take(age).flatten().enumerate() {
+        let mut areas: Vec<Area> = Vec::new();
+        for &(x, y, w, h) in self.0.iter().take(age).flatten() {
             // a scrolling list changes the same area in every frame
-            if self.history.iter().take(age).flatten().take(i).any(|&(x2, y2, w2, h2)| {
+            let inside = |&(x2, y2, w2, h2): &Area| {
                 x2 <= x && y2 <= y && x2 + w2 >= x + w && y2 + h2 >= y + h
-            }) {
-                continue;
-            }
-            let clip = |v: i32, max: usize| (v.max(0) as usize).min(max);
-            let (left, right) = (clip(x, columns) * bytes_per_pixel, clip(x + w, columns) * bytes_per_pixel);
-            if left >= right {
-                continue;
-            }
-            for row in clip(y, rows)..clip(y + h, rows) {
-                let (from, to) = (row * pitch + left, row * pitch + right);
-                target[from..to].copy_from_slice(&source[from..to]);
+            };
+            if !areas.iter().any(inside) {
+                areas.push((x, y, w, h));
             }
         }
+        Some(areas)
+    }
+}
+
+/// Copies `areas` (None: everything) between two pictures of the same shape
+fn copy_areas(
+    source: &[u32],
+    target: &mut [u8],
+    areas: Option<&[Area]>,
+    pitch: usize,
+    bytes_per_pixel: usize,
+) {
+    let source: &[u8] = bytemuck::cast_slice(source);
+    let source = &source[..target.len()];
+    let (Some(areas), true) = (areas, pitch > 0) else {
+        target.copy_from_slice(source);
+        return;
+    };
+    let (columns, rows) = (pitch / bytes_per_pixel, target.len() / pitch);
+    let clip = |v: i32, max: usize| (v.max(0) as usize).min(max);
+    for &(x, y, w, h) in areas {
+        let left = clip(x, columns) * bytes_per_pixel;
+        let right = clip(x + w, columns) * bytes_per_pixel;
+        if left >= right {
+            continue;
+        }
+        for row in clip(y, rows)..clip(y + h, rows) {
+            let (from, to) = (row * pitch + left, row * pitch + right);
+            target[from..to].copy_from_slice(&source[from..to]);
+        }
+    }
+}
+
+/// Cheip OS: with three screen buffers the copy runs on another core while the
+/// next frame is drawn. Two pictures in ordinary memory take turns; they move to
+/// the copying thread and back, so neither side sees the other's work
+struct Pipeline {
+    /// The pictures not being copied, the one to draw next first
+    idle: std::collections::VecDeque<Vec<u32>>,
+    frames: u8,
+    history: History,
+    jobs: std::sync::mpsc::Sender<CopyJob>,
+    done: std::sync::mpsc::Receiver<Vec<u32>>,
+    /// A frame is being copied and was not presented
+    pending: bool,
+}
+
+struct CopyJob {
+    source: Vec<u32>,
+    target: crate::display::swdisplay::MappedBuffer,
+    areas: Option<Vec<Area>>,
+    pitch: usize,
+    bytes_per_pixel: usize,
+}
+
+impl Pipeline {
+    fn new() -> std::io::Result<Self> {
+        let (jobs, todo) = std::sync::mpsc::channel::<CopyJob>();
+        let (ready, done) = std::sync::mpsc::channel();
+        std::thread::Builder::new().name("screen-copy".into()).spawn(move || {
+            while let Ok(mut job) = todo.recv() {
+                // SAFETY: the display hands out a buffer that is off the screen, and
+                // nobody touches it until this frame is presented, after `ready`
+                let target = unsafe { job.target.bytes() };
+                copy_areas(&job.source, target, job.areas.as_deref(), job.pitch, job.bytes_per_pixel);
+                if ready.send(job.source).is_err() {
+                    break;
+                }
+            }
+        })?;
+        Ok(Self {
+            idle: [Vec::new(), Vec::new()].into(),
+            frames: 0,
+            history: Default::default(),
+            jobs,
+            done,
+            pending: false,
+        })
+    }
+
+    /// Waits for the copy and puts that frame on the screen
+    fn finish(&mut self, presenter: &dyn crate::display::Presenter) -> Result<(), PlatformError> {
+        if !std::mem::take(&mut self.pending) {
+            return Ok(());
+        }
+        let picture = self.done.recv().map_err(|_| "The screen copy thread stopped")?;
+        self.idle.push_back(picture);
+        presenter.present()?;
+        Ok(())
     }
 }
 
@@ -218,6 +301,12 @@ impl SoftwareRendererAdapter {
         let shadow = (display.is_write_combined_memory()
             && crate::display::swdisplay::shadow_wanted())
         .then(Default::default);
+        let pipeline = match display.free_buffer() {
+            Some(_) => Some(RefCell::new(
+                Pipeline::new().map_err(|e| format!("Could not start the screen copy: {e}"))?,
+            )),
+            None => None,
+        };
 
         let renderer = Box::new(Self {
             renderer: SoftwareRenderer::new(),
@@ -225,11 +314,14 @@ impl SoftwareRendererAdapter {
             presenter: display.as_presenter(),
             size,
             shadow,
+            pipeline,
         });
 
         eprintln!(
             "Using Software renderer{}",
-            if renderer.shadow.is_some() { ", drawing in ordinary memory" } else { "" }
+            if renderer.pipeline.is_some() {
+                ", copying to the screen on another core"
+            } else if renderer.shadow.is_some() { ", drawing in ordinary memory" } else { "" }
         );
 
         Ok(renderer)
@@ -246,6 +338,9 @@ impl crate::fullscreenwindowadapter::FullscreenRenderer for SoftwareRendererAdap
         rotation: RenderingRotation,
     ) -> Result<DrawOutcome, PlatformError> {
         let _frame = super::frame_stats::Frame::start("software");
+        if let Some(pipeline) = &self.pipeline {
+            return self.render_ahead(&mut pipeline.borrow_mut(), rotation);
+        }
         self.display.map_back_buffer(&mut |pixels, age, format| {
             let mut shadow = self.shadow.as_ref().map(|s| s.borrow_mut());
             if let Some(s) = shadow.as_deref_mut()
@@ -263,45 +358,19 @@ impl crate::fullscreenwindowadapter::FullscreenRenderer for SoftwareRendererAdap
                 _ => RepaintBufferType::NewBuffer,
             });
 
-            self.renderer.set_rendering_rotation(match rotation {
-                RenderingRotation::NoRotation => {
-                    i_slint_renderer_software::RenderingRotation::NoRotation
-                }
-                RenderingRotation::Rotate90 => {
-                    i_slint_renderer_software::RenderingRotation::Rotate90
-                }
-                RenderingRotation::Rotate180 => {
-                    i_slint_renderer_software::RenderingRotation::Rotate180
-                }
-                RenderingRotation::Rotate270 => {
-                    i_slint_renderer_software::RenderingRotation::Rotate270
-                }
-            });
+            self.renderer.set_rendering_rotation(renderer_rotation(rotation));
 
-            let render = match format {
-                drm::buffer::DrmFourcc::Xrgb8888 | drm::buffer::DrmFourcc::Argb8888 => {
-                    render_to_pixels::<DumbBufferPixelXrgb888>
-                }
-                drm::buffer::DrmFourcc::Bgra8888 => render_to_pixels::<DumbBufferPixelBgra8888>,
-                drm::buffer::DrmFourcc::Rgb565 => {
-                    render_to_pixels::<i_slint_renderer_software::Rgb565Pixel>
-                }
-                _ => {
-                    return Err(format!(
-                        "Unsupported frame buffer format {format} used with software renderer"
-                    )
-                    .into());
-                }
-            };
+            let render = render_function(format)?;
             let damage = match shadow.as_deref_mut() {
                 Some(s) => {
                     let len = pixels.len();
                     let drawn: &mut [u8] = bytemuck::cast_slice_mut(&mut s.pixels);
                     let damage = render(&self.renderer, &mut drawn[..len], self.size);
-                    s.frame_drawn(damage.clone());
+                    s.valid = true;
+                    s.history.push(damage.clone());
                     let pitch = len / (self.size.height as usize).max(1);
                     let bytes = if format == drm::buffer::DrmFourcc::Rgb565 { 2 } else { 4 };
-                    s.copy_to(pixels, age, pitch, bytes);
+                    copy_areas(&s.pixels, pixels, s.history.since(age).as_deref(), pitch, bytes);
                     damage
                 }
                 None => render(&self.renderer, pixels, self.size),
@@ -322,9 +391,91 @@ impl crate::fullscreenwindowadapter::FullscreenRenderer for SoftwareRendererAdap
         Ok(DrawOutcome::Success)
     }
 
+    fn flush_pending_frame(&self) -> Result<(), PlatformError> {
+        match &self.pipeline {
+            Some(pipeline) => pipeline.borrow_mut().finish(&*self.presenter),
+            None => Ok(()),
+        }
+    }
+
     fn size(&self) -> i_slint_core::api::PhysicalSize {
         self.size
     }
+}
+
+impl SoftwareRendererAdapter {
+    /// Draws this frame while the one before it is copied, presents that one and
+    /// hands this one over
+    fn render_ahead(
+        &self,
+        pipeline: &mut Pipeline,
+        rotation: RenderingRotation,
+    ) -> Result<DrawOutcome, PlatformError> {
+        let mut picture = pipeline.idle.pop_front().ok_or("No picture to draw into")?;
+        let (len, format) = self.display.buffer_shape();
+        if picture.len() != len.div_ceil(4) {
+            picture = vec![0; len.div_ceil(4)];
+        }
+        // two pictures in turn: each holds the frame before the last
+        self.renderer.set_repaint_buffer_type(if pipeline.frames < 2 {
+            pipeline.frames += 1;
+            RepaintBufferType::NewBuffer
+        } else {
+            RepaintBufferType::SwappedBuffers
+        });
+        self.renderer.set_rendering_rotation(renderer_rotation(rotation));
+        let drawn: &mut [u8] = bytemuck::cast_slice_mut(&mut picture);
+        let damage = render_function(format)?(&self.renderer, &mut drawn[..len], self.size);
+        // upright between frames, for screenshots: see render_and_present
+        self.renderer
+            .set_rendering_rotation(i_slint_renderer_software::RenderingRotation::NoRotation);
+        pipeline.history.push(damage);
+
+        pipeline.finish(&*self.presenter)?;
+        let (target, age) = self.display.free_buffer().ok_or("No free screen buffer")?;
+        pipeline
+            .jobs
+            .send(CopyJob {
+                source: picture,
+                target,
+                areas: pipeline.history.since(age),
+                pitch: len / (self.size.height as usize).max(1),
+                bytes_per_pixel: if format == drm::buffer::DrmFourcc::Rgb565 { 2 } else { 4 },
+            })
+            .map_err(|_| "The screen copy thread stopped")?;
+        pipeline.pending = true;
+        Ok(DrawOutcome::Success)
+    }
+}
+
+fn renderer_rotation(rotation: RenderingRotation) -> i_slint_renderer_software::RenderingRotation {
+    use i_slint_renderer_software::RenderingRotation as Rotation;
+    match rotation {
+        RenderingRotation::NoRotation => Rotation::NoRotation,
+        RenderingRotation::Rotate90 => Rotation::Rotate90,
+        RenderingRotation::Rotate180 => Rotation::Rotate180,
+        RenderingRotation::Rotate270 => Rotation::Rotate270,
+    }
+}
+
+type RenderFunction = fn(&SoftwareRenderer, &mut [u8], PhysicalWindowSize) -> Vec<Area>;
+
+fn render_function(format: drm::buffer::DrmFourcc) -> Result<RenderFunction, PlatformError> {
+    Ok(match format {
+        drm::buffer::DrmFourcc::Xrgb8888 | drm::buffer::DrmFourcc::Argb8888 => {
+            render_to_pixels::<DumbBufferPixelXrgb888>
+        }
+        drm::buffer::DrmFourcc::Bgra8888 => render_to_pixels::<DumbBufferPixelBgra8888>,
+        drm::buffer::DrmFourcc::Rgb565 => {
+            render_to_pixels::<i_slint_renderer_software::Rgb565Pixel>
+        }
+        _ => {
+            return Err(format!(
+                "Unsupported frame buffer format {format} used with software renderer"
+            )
+            .into());
+        }
+    })
 }
 
 /// Renders into the mapped frame buffer, reinterpreted as pixels of type `P`.

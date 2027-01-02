@@ -207,7 +207,7 @@ export component MessagesApp inherits Rectangle {
     // Conversazione: entra da destra
     th := Rectangle {
         width: root.wide ? root.width - root.lw : root.width;
-        x: root.in-thread ? (root.wide ? root.lw : 0px) : root.width;
+        x: root.in-thread ? (root.wide ? root.lw : 0px) : max(root.width, root.height);
         visible: self.x < root.width;
         background: Theme.surface;
         animate x { duration: 380ms * Theme.pace; easing: Theme.ease; }
