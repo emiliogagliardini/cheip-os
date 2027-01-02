@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::display::Presenter;
-use crate::display::swdisplay::SoftwareBufferDisplay;
+use crate::display::swdisplay::{MappedBuffer, SoftwareBufferDisplay};
 use crate::fullscreenwindowadapter::FullscreenWindowAdapter;
 use i_slint_core::api::{LogicalPosition, LogicalSize};
 use i_slint_core::graphics::{Image, Rgba8Pixel, SharedPixelBuffer, euclid};
@@ -24,6 +24,9 @@ struct MemoryDisplay {
     format: drm::buffer::DrmFourcc,
     swapped: bool,
     full_repaint: Cell<bool>,
+    /// Hands out buffers to fill from another thread, and keeps what was presented
+    mapped: bool,
+    presented: RefCell<Vec<Vec<u8>>>,
 }
 
 impl MemoryDisplay {
@@ -74,6 +77,25 @@ impl SoftwareBufferDisplay for MemoryDisplay {
         false
     }
 
+    fn buffer_shape(&self) -> (usize, drm::buffer::DrmFourcc) {
+        (self.buffers.borrow()[0].len(), self.format)
+    }
+
+    fn free_buffer(&self) -> Option<(MappedBuffer, u8)> {
+        if !self.mapped {
+            return None;
+        }
+        let index = self.index.get();
+        let mut initialized = self.initialized.get();
+        let age = if initialized[index] { self.buffers.borrow().len() as u8 } else { 0 };
+        initialized[index] = true;
+        self.initialized.set(initialized);
+        let mut buffers = self.buffers.borrow_mut();
+        let (start, len) = (buffers[index].as_mut_ptr(), buffers[index].len());
+        // SAFETY: read again only once presented; the display outlives the last frame
+        Some((MappedBuffer::new(unsafe { std::slice::from_raw_parts_mut(start, len) }), age))
+    }
+
     fn as_presenter(self: Arc<Self>) -> Arc<dyn Presenter> {
         self
     }
@@ -81,6 +103,10 @@ impl SoftwareBufferDisplay for MemoryDisplay {
 
 impl Presenter for MemoryDisplay {
     fn present(&self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        if self.mapped {
+            self.presented.borrow_mut().push(self.pixels());
+            self.advance();
+        }
         Ok(())
     }
 }
@@ -165,6 +191,8 @@ fn cursor_frames_with(
         format,
         swapped,
         full_repaint: Cell::new(true),
+        mapped: false,
+        presented: Default::default(),
     });
     let renderer = SoftwareRendererAdapter {
         renderer: SoftwareRenderer::new(),
@@ -172,6 +200,7 @@ fn cursor_frames_with(
         presenter: display.clone(),
         size: SIZE,
         shadow: shadow.then(Default::default),
+        pipeline: None,
     };
     let adapter = FullscreenWindowAdapter::new(Box::new(renderer), rotation).unwrap();
     i_slint_core::platform::set_platform(Box::new(MemoryPlatform { adapter: adapter.clone() }))
@@ -298,4 +327,92 @@ fn shadow_three_buffers_rotated_270_rgb565_cursor_frames() {
 #[test]
 fn shadow_two_buffers_rotated_180_cursor_frames() {
     cursor_frames_with(RenderingRotation::Rotate180, drm::buffer::DrmFourcc::Argb8888, true, 2, true);
+}
+
+/// The frames of a moving cursor: drawn and shown one by one, or each drawn while
+/// the one before is copied
+fn moving_cursor_frames(
+    rotation: RenderingRotation,
+    format: drm::buffer::DrmFourcc,
+    ahead: bool,
+) -> Vec<Vec<u8>> {
+    let bpp = if format == drm::buffer::DrmFourcc::Rgb565 { 2 } else { 4 };
+    let row_bytes = SIZE.width as usize * bpp + PADDING;
+    #[expect(
+        clippy::arc_with_non_send_sync,
+        reason = "The display API uses Arc on the render thread."
+    )]
+    let display = Arc::new(MemoryDisplay {
+        buffers: RefCell::new(vec![vec![0; row_bytes * SIZE.height as usize]; 3]),
+        initialized: Cell::new([false; 3]),
+        index: Cell::new(0),
+        format,
+        swapped: true,
+        full_repaint: Cell::new(!ahead),
+        mapped: ahead,
+        presented: Default::default(),
+    });
+    let renderer = SoftwareRendererAdapter {
+        renderer: SoftwareRenderer::new(),
+        display: display.clone(),
+        presenter: display.clone(),
+        size: SIZE,
+        shadow: None,
+        pipeline: ahead.then(|| RefCell::new(Pipeline::new().unwrap())),
+    };
+    let adapter = FullscreenWindowAdapter::new(Box::new(renderer), rotation).unwrap();
+    i_slint_core::platform::set_platform(Box::new(MemoryPlatform { adapter: adapter.clone() }))
+        .unwrap();
+    let scene = CursorScene::new().unwrap();
+    scene.show().unwrap();
+    let size = rotation.screen_size_to_rotated_window_size(SIZE);
+    scene.window().dispatch_event(WindowEvent::Resized {
+        size: LogicalSize::new(size.width as f32, size.height as f32),
+    });
+    let mut frames = Vec::new();
+    for step in 0..40 {
+        let position =
+            LogicalPosition::new((step * 37 % 100) as f32, (step * 23 % 100) as f32);
+        scene.window().dispatch_event(WindowEvent::PointerMoved { position });
+        adapter.clone().render_if_needed().unwrap();
+        if !ahead {
+            frames.push(display.pixels());
+        } else if step % 11 == 10 {
+            // a pause: the last frame is shown without one after it
+            adapter.flush_pending_frame().unwrap();
+        }
+    }
+    if ahead {
+        adapter.flush_pending_frame().unwrap();
+        frames = display.presented.take();
+    }
+    frames
+}
+
+/// Every frame shown, and in the same order, whoever copies it
+fn same_frames_ahead(rotation: RenderingRotation, format: drm::buffer::DrmFourcc) {
+    // the platform is set once per thread
+    let expected =
+        std::thread::spawn(move || moving_cursor_frames(rotation, format, false)).join().unwrap();
+    let ahead = moving_cursor_frames(rotation, format, true);
+    assert_ne!(expected[1], expected[2], "the cursor does not move");
+    assert_eq!(expected.len(), ahead.len());
+    for (i, (expected, ahead)) in expected.iter().zip(&ahead).enumerate() {
+        assert!(expected == ahead, "frame {i} differs");
+    }
+}
+
+#[test]
+fn ahead_cursor_frames() {
+    same_frames_ahead(RenderingRotation::NoRotation, drm::buffer::DrmFourcc::Xrgb8888);
+}
+
+#[test]
+fn ahead_rotated_90_rgb565_cursor_frames() {
+    same_frames_ahead(RenderingRotation::Rotate90, drm::buffer::DrmFourcc::Rgb565);
+}
+
+#[test]
+fn ahead_rotated_270_cursor_frames() {
+    same_frames_ahead(RenderingRotation::Rotate270, drm::buffer::DrmFourcc::Xrgb8888);
 }

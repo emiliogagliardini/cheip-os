@@ -52,7 +52,7 @@ impl DumbBufferDisplay {
                 .map_err(|err| format!("Could not allocate drm dumb buffer: {err}"))?
                 .into();
 
-        let back_buffer = DumbBuffer::allocate(
+        let back_buffer: RefCell<DumbBuffer> = DumbBuffer::allocate(
             &drm_output.drm_device,
             drm_output.size(),
             front_buffer.borrow().format,
@@ -60,7 +60,7 @@ impl DumbBufferDisplay {
             front_buffer.borrow().bpp,
         )?
         .into();
-        let in_flight_buffer = DumbBuffer::allocate(
+        let in_flight_buffer: RefCell<DumbBuffer> = DumbBuffer::allocate(
             &drm_output.drm_device,
             drm_output.size(),
             front_buffer.borrow().format,
@@ -69,6 +69,28 @@ impl DumbBufferDisplay {
         )?
         .into();
 
+        let triple = super::triple_wanted();
+        if triple {
+            for buffer in [&front_buffer, &back_buffer, &in_flight_buffer] {
+                let mut buffer = buffer.borrow_mut();
+                let (pitch, height) =
+                    (buffer.buffer_handle.pitch(), buffer.buffer_handle.size().1);
+                let mapping = drm_output
+                    .drm_device
+                    .map_dumb_buffer(&mut buffer.buffer_handle)
+                    .map_err(|e| format!("Error mapping dumb buffer: {e}"))?;
+                // never unmapped: the three buffers live as long as the program
+                let mapping = Box::leak(Box::new(mapping));
+                // SAFETY: the leaked mapping stays valid, only the borrow of the
+                // handle it came from is let go
+                let bytes: &'static mut [u8] = unsafe {
+                    std::slice::from_raw_parts_mut(mapping.as_mut().as_mut_ptr(), mapping.as_mut().len())
+                };
+                buffer.mapped =
+                    Some(super::MappedBuffer::new(mapped_pixel_buffer(bytes, pitch, height)?));
+            }
+        }
+
         Ok(Arc::new(Self {
             drm_output,
             front_buffer,
@@ -76,7 +98,7 @@ impl DumbBufferDisplay {
             in_flight_buffer,
             damage: RefCell::new(Vec::new()),
             single: std::cell::Cell::new(false),
-            triple: super::triple_wanted(),
+            triple,
         }))
     }
 }
@@ -116,6 +138,17 @@ impl super::SoftwareBufferDisplay for DumbBufferDisplay {
     fn is_write_combined_memory(&self) -> bool {
         // The kernel maps dumb buffers write-combined on most architectures.
         true
+    }
+
+    fn buffer_shape(&self) -> (usize, drm::buffer::DrmFourcc) {
+        let buffer = self.back_buffer.borrow();
+        let handle = &buffer.buffer_handle;
+        (handle.pitch() as usize * handle.size().1 as usize, buffer.format)
+    }
+
+    fn free_buffer(&self) -> Option<(super::MappedBuffer, u8)> {
+        let buffer = self.back_buffer.borrow();
+        buffer.mapped.map(|mapped| (mapped, buffer.age))
     }
 
     fn as_presenter(self: Arc<Self>) -> Arc<dyn crate::display::Presenter> {
@@ -217,6 +250,8 @@ struct DumbBuffer {
     format: drm::buffer::DrmFourcc,
     depth: u32,
     bpp: u32,
+    /// With three buffers, see `free_buffer`
+    mapped: Option<super::MappedBuffer>,
 }
 
 /// Returns the pixel depth and bits-per-pixel values for a given DRM pixel format.
@@ -314,7 +349,7 @@ impl DumbBuffer {
             format!("Error creating framebuffer for dumb buffer for format {format}: {e}")
         })?;
 
-        Ok(Self { fb_handle, buffer_handle, age: 0, format, depth, bpp })
+        Ok(Self { fb_handle, buffer_handle, age: 0, format, depth, bpp, mapped: None })
     }
 }
 

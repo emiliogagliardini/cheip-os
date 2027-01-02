@@ -24,6 +24,15 @@ pub trait SoftwareBufferDisplay {
     /// Renderers that read back destination pixels should then render into a
     /// regular buffer and copy the result into the mapped buffer.
     fn is_write_combined_memory(&self) -> bool;
+    /// Cheip OS: the size in bytes and the format of every buffer
+    fn buffer_shape(&self) -> (usize, drm::buffer::DrmFourcc) {
+        (0, drm::buffer::DrmFourcc::Xrgb8888)
+    }
+    /// Cheip OS: the buffer presented next and its age, when one is always off the
+    /// screen (three of them) and may be filled from another thread
+    fn free_buffer(&self) -> Option<(MappedBuffer, u8)> {
+        None
+    }
     fn as_presenter(self: Arc<Self>) -> Arc<dyn super::Presenter>;
     /// Cheip OS: the areas the renderer changed in the last frame (x, y, w, h),
     /// so the display only copies those
@@ -38,6 +47,28 @@ pub(crate) fn shadow_wanted() -> bool {
 
 fn triple_wanted() -> bool {
     std::env::var("CHEIP_SW_SHADOW").is_ok_and(|v| v == "1") && std::env::var_os("SLINT_DRM_FLIP").is_some()
+}
+
+/// A screen buffer mapped for as long as the program runs
+#[derive(Clone, Copy)]
+pub struct MappedBuffer {
+    start: *mut u8,
+    len: usize,
+}
+
+// SAFETY: plain shared memory; who writes to it and when is up to `bytes`
+unsafe impl Send for MappedBuffer {}
+
+impl MappedBuffer {
+    pub(crate) fn new(bytes: &'static mut [u8]) -> Self {
+        Self { start: bytes.as_mut_ptr(), len: bytes.len() }
+    }
+
+    /// # Safety
+    /// Nothing else may use the buffer, the screen included, while the slice lives.
+    pub(crate) unsafe fn bytes(&mut self) -> &mut [u8] {
+        unsafe { std::slice::from_raw_parts_mut(self.start, self.len) }
+    }
 }
 
 mod dumbbuffer;
