@@ -28,7 +28,7 @@ new file mode 100644
 index 0000000..b04ef2d
 --- /dev/null
 +++ b/arch/arm/boot/dts/rockchip/rk3188-asus-k00f.dts
-@@ -0,0 +1,748 @@
+@@ -0,0 +1,761 @@
 +// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 +/*
 + * Asus MeMO Pad 10 (ME102A, K00F), board revision "SR2"
@@ -338,6 +338,19 @@ index 0000000..b04ef2d
 +		output-high;
 +		line-name = "front-camera-enable";
 +	};
++};
++
++/*
++ * The vendor kernel's values (mach-rk30/common.c). Left alone the cache runs
++ * with the slowest latencies and no prefetch: copies are a quarter slower
++ */
++&L2 {
++	arm,data-latency = <3 1 2>;
++	arm,tag-latency = <1 1 1>;
++	arm,double-linefill = <1>;
++	arm,prefetch-offset = <3>;
++	prefetch-data = <1>;
++	prefetch-instr = <1>;
 +};
 +
 +&gpu {
