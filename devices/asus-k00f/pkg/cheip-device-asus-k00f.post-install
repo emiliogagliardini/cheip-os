@@ -1,0 +1,12 @@
+#!/bin/sh
+C=/etc/plymouth/plymouthd.conf
+if ! grep -q "^Theme=cheip" "$C" 2>/dev/null; then
+	mkdir -p /etc/plymouth
+	printf '# Cheip OS boot logo (cheip-device-asus-k00f)\n[Daemon]\nTheme=cheip\n' > "$C"
+fi
+rc-update add local default >/dev/null 2>&1
+mkdir -p /var/lib/cheip
+# no Lumia boot files here: nothing to put back, no second restart
+touch /var/lib/cheip/bootfix-rebooted
+[ -s /var/lib/cheip/devname ] || echo 'Asus MeMO Pad 10' > /var/lib/cheip/devname
+exit 0

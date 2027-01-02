@@ -73,6 +73,21 @@ The stock images have a Rockchip id (SHA-1 over more fields than Android's).
 `build.sh <pmaports-dir> <repo-dir>`, then `pmbootstrap install`,
 `pmbootstrap export` and `tools/rk-bootimg-id.py boot.img`.
 
+## Device package
+
+`pkg/` sets what the shared system cannot guess:
+
+- `shell.env`: drawing on the CPU, scale 1.1, the rear camera's capture node.
+- `k00f-audio.start`: codec paths of speakers, headphones and microphone. The
+  speakers do not mute by themselves when headphones are plugged in yet.
+- `asound.conf`: several programs at once, and a software `Master` volume.
+- `k00f-camera.start`: routes the rear camera to the capture node. The camera
+  app cannot use the front one yet: libcamera has no pipeline for `rkcif`.
+- `rtl8723bs_config.bin`: Bluetooth settings without flow control.
+
+The shell must be built with `CHEIP_CPU=cortex-a9`. The common armv7 updates
+are built for the Cortex-A7 and would not start here.
+
 ## Install
 
 Not ready. The plan is `boot.img` in the 32 MB `recovery` partition and the
