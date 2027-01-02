@@ -848,7 +848,9 @@ export component BottomSheet inherits Rectangle {
     }
     panel := Rectangle {
         x: 0; width: root.width; height: root.h;
-        y: root.open ? root.height - root.h + root.drag : root.height + 10px;
+        // closed: past the longer side, which a turn of the screen does not change.
+        // At root.height it slid across the screen at every turn
+        y: root.open ? root.height - root.h + root.drag : max(root.width, root.height) + 10px;
         // no animation while the finger holds it: it must not trail behind
         // Material 3: opening decelerates long and soft (emphasized
         // decelerate, no overshoot: it would open a gap under the panel),

@@ -258,7 +258,7 @@ export component MailApp inherits Rectangle {
 
     // reading: slides in from the right
     rd := Rectangle {
-        x: MailG.reading ? 0px : root.width;
+        x: MailG.reading ? 0px : max(root.width, root.height);
         animate x { duration: MailG.reading ? 340ms * Theme.pace : 220ms * Theme.pace; easing: MailG.reading ? Theme.decel : Theme.accel; }
         visible: self.x < root.width;
         background: Theme.surface;

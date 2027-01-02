@@ -409,7 +409,7 @@ export component AppWindow inherits Window {
     // Options and info of a Cheip app: slides over the app (or the home,
     // from a long press)
     AppOptsPage {
-        x: AppOpts.open ? 0px : root.width;
+        x: AppOpts.open ? 0px : root.parked;
         animate x { duration: Theme.spatial; easing: Theme.ease; }
         // clear of the 3-button bar: at the side when sideways, at the bottom upright
         width: root.width - root.side-w; height: root.height - root.bottom-h;
@@ -893,7 +893,7 @@ export component AppWindow inherits Window {
         height: max(44px, snacktxt.preferred-height + 24px);
         x: (root.width - self.width) / 2;
         // above the dock on the home, above the gesture bar in apps
-        y: Shell.toast-shown ? root.height - (Shell.app-open || Shell.screen != ScreenId.home ? 96px : 212px) - self.height : root.height + 20px;
+        y: Shell.toast-shown ? root.height - (Shell.app-open || Shell.screen != ScreenId.home ? 96px : 212px) - self.height : root.parked + 20px;
         animate y { duration: 380ms * Theme.pace; easing: spring(0.3); }
         opacity: Shell.toast-shown ? 1 : 0;
         animate opacity { duration: 220ms * Theme.pace; }
@@ -932,7 +932,7 @@ export component AppWindow inherits Window {
     hud := Rectangle {
         property <float> level: Sys.volume;
         property <bool> two: Sys.media-active;
-        x: Shell.volume-hud ? root.width - self.width - 16px : root.width + 10px;
+        x: Shell.volume-hud ? root.width - self.width - 16px : root.parked + 10px;
         y: root.height * 0.2;
         width: self.two ? 136px : 64px; height: 340px;
         animate x { duration: 360ms * Theme.pace; easing: spring(0.3); }
