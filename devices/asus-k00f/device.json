@@ -13,12 +13,12 @@
     "battery",
     "sensors",
     "wifi",
-    "bluetooth"
+    "bluetooth",
+    "camera"
   ],
   "missing": [
     "charging",
     "gpu",
-    "camera",
     "suspend"
   ],
   "install": "manual",

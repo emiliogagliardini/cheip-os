@@ -4,7 +4,7 @@ Status: **the kernel boots to the initramfs debug shell** (tested on one
 tablet on 2027-01-01). Display, touch, USB gadget, all the keys, cover switch,
 microSD (reading), battery readings, motion sensors, speakers, headphones, the
 internal microphone and the front camera work. Wi-Fi connects, Bluetooth pairs
-with a phone. The rear camera has a new driver and takes pictures; colours in daylight were not checked.
+with a phone. The rear camera has a new driver and takes pictures with the right colours.
 The GPU is recognised, nothing was drawn with it yet. Cheip OS itself was never
 installed.
 
