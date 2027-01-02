@@ -1,0 +1,130 @@
+# Fork only, not for upstream: the whole Cheip OS for the Asus K00F, as an
+# image for a microSD plus the boot image for the recovery partition.
+name: K00F system image
+on:
+  workflow_dispatch:
+  push:
+    branches: [ci/asus-k00f]
+    paths: [.github/workflows/k00f-system.yml]
+permissions:
+  contents: read
+env:
+  CHEIP_ARCH: armv7
+  CHEIP_CPU: cortex-a9
+  CHEIP_FEATURES: device
+  PMOS_PASSWORD: "147147"
+jobs:
+  shell:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        run: sed -i "0,/^version = .*/s//version = \"$(tr -d ' \n' < RELEASE)\"/" shell/Cargo.toml
+      - name: Alpine edge sysroot
+        run: sh scripts/cross-sysroot.sh "$PWD/sysroot"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: armv7-unknown-linux-musleabihf
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: shell
+          shared-key: armv7-a9
+      - name: Build
+        run: sh scripts/cross-shell.sh sysroot cheip-shell-armv7 strip
+      - name: No instructions that the Cortex-A9 lacks
+        run: |
+          # hardware divide and fused multiply-add exist only on newer cores.
+          # Libraries may hold some behind a run time check: show, do not stop
+          llvm-objdump-23 -d --no-show-raw-insn cheip-shell-armv7 | grep -oE '\b(sdiv|udiv|vfma|vfms)[.a-z0-9]*' | sort | uniq -c || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: k00f-shell
+          path: cheip-shell-armv7
+          retention-days: 7
+  image:
+    needs: shell
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: k00f-shell
+          path: prebuilt/
+      - name: The shell in the source
+        run: |
+          VER="$(tr -d ' \n' < RELEASE)"; echo "VER=$VER" >> "$GITHUB_ENV"
+          sed -i "0,/^version = .*/s//version = \"$VER\"/" shell/Cargo.toml
+          sed -i "s/^pkgver=.*/pkgver=$VER/" packaging/cheip-shell/APKBUILD packaging/postmarketos-ui-cheip/APKBUILD
+          # no call engine: the published one is built for the Cortex-A7
+          chmod 755 prebuilt/cheip-shell-armv7 && git add -f prebuilt/cheip-shell-armv7
+          git -c user.name=ci -c user.email=ci@localhost commit -qam "test $VER"
+      - name: pmbootstrap
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq git openssl python3 kpartx xz-utils
+          git clone -q --depth 1 https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git "$HOME/pmbootstrap"
+          python3 tools/patch_pmbootstrap.py "$HOME/pmbootstrap"
+          mkdir -p "$HOME/.local/bin"
+          ln -s "$HOME/pmbootstrap/pmbootstrap.py" "$HOME/.local/bin/pmbootstrap"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
+          sudo modprobe loop || true
+          yes "" | pmbootstrap init || true
+          pmbootstrap config user cheip
+          pmbootstrap config hostname cheip-os
+          echo "WORK=$(pmbootstrap config work)" >> "$GITHUB_ENV"
+          echo "APORTS=$(pmbootstrap config aports)" >> "$GITHUB_ENV"
+      - name: Throwaway signing key
+        run: |
+          # The official updates hold a shell for the Cortex-A7, which would not
+          # start here: with this key in place of theirs the tablet refuses them
+          mkdir -p "$WORK/config_abuild" "$WORK/config_apk_keys"
+          openssl genrsa -out "$WORK/config_abuild/cheip-os.rsa" 2048
+          openssl rsa -in "$WORK/config_abuild/cheip-os.rsa" -pubout -out keys/cheip-os.rsa.pub
+          cp keys/cheip-os.rsa.pub "$WORK/config_abuild/"
+          cp keys/cheip-os.rsa.pub "$WORK/config_apk_keys/"
+          echo 'PACKAGER_PRIVKEY="/home/pmos/.abuild/cheip-os.rsa"' > "$WORK/config_abuild/abuild.conf"
+          chmod 600 "$WORK/config_abuild/cheip-os.rsa"
+          sudo chown -R 12345:12345 "$WORK/config_abuild"
+      - name: Kernel and device packages
+        run: sh devices/asus-k00f/build.sh "$APORTS" "$PWD" || { tail -n 150 "$WORK/log.txt"; exit 1; }
+      - name: Cheip OS packages
+        run: |
+          mkdir -p "$APORTS/cheip"
+          cp -r packaging/cheip-shell packaging/postmarketos-ui-cheip "$APORTS/cheip/"
+          git archive --format=tar.gz --prefix="cheip-os-$VER/" -o "$APORTS/cheip/cheip-shell/cheip-os-$VER.tar.gz" HEAD
+          cp -r devices/asus-k00f/pkg "$APORTS/cheip/cheip-device-asus-k00f"
+          cp keys/cheip-os.rsa.pub "$APORTS/cheip/postmarketos-ui-cheip/"
+          pmbootstrap config ui cheip
+          P="cheip-shell postmarketos-ui-cheip cheip-device-asus-k00f"
+          for pk in $P; do pmbootstrap checksum "$pk" || { tail -n 60 "$WORK/log.txt"; exit 1; }; done
+          pmbootstrap build --arch armv7 $P || { sleep 60; pmbootstrap build --arch armv7 $P; } || { tail -n 120 "$WORK/log.txt"; exit 1; }
+      - name: Install and export
+        run: |
+          pmbootstrap -y install --zap --password "$PMOS_PASSWORD" --add cheip-device-asus-k00f || { tail -n 150 "$WORK/log.txt"; exit 1; }
+          EXP=$(mktemp -d); pmbootstrap export "$EXP"; ls -lL "$EXP"
+          mkdir -p out; sudo cp -L "$EXP/boot.img" out/k00f-boot.img
+          sudo cp -L "$EXP/asus-k00f.img" out/k00f-sd.img; sudo chown "$USER" out/*
+      - name: Checks
+        run: |
+          T=devices/asus-k00f/tools/rk-bootimg-id.py
+          python3 $T out/k00f-boot.img && python3 $T --check out/k00f-boot.img
+          [ "$(stat -c %s out/k00f-boot.img)" -le 33554432 ] || { echo "::error::boot image over 32 MB"; exit 1; }
+          python3 -c 'import struct; n = struct.unpack_from("<I", open("out/k00f-boot.img", "rb").read(64), 16)[0]; print("ramdisk", n); assert n <= 0x1800000'
+          L=$(sudo losetup -fP --show out/k00f-sd.img); sudo lsblk -o NAME,SIZE,FSTYPE,LABEL "$L"
+          M=$(mktemp -d); sudo mount -o ro "$(sudo blkid -o device -t LABEL=pmOS_root "$L"p*)" "$M"
+          for f in usr/bin/cheip-shell etc/local.d/k00f-audio.start etc/asound.conf var/lib/cheip/shell.env \
+            usr/lib/firmware/updates/rtl_bt/rtl8723bs_config.bin usr/bin/media-ctl usr/bin/v4l2-ctl; do
+            sudo ls -lL "$M/$f" || { echo "::error::missing $f"; exit 1; }; done
+          sudo ls "$M/usr/lib/modules" "$M/etc/runlevels/default"
+          sudo umount "$M"; sudo losetup -d "$L"
+          cd out; sha256sum k00f-boot.img k00f-sd.img > k00f.sha256
+          xz -T0 -6 k00f-sd.img; sha256sum k00f-sd.img.xz >> k00f.sha256; cat k00f.sha256; ls -l
+      - uses: actions/upload-artifact@v4
+        with:
+          name: k00f-system
+          path: out/
+          compression-level: 0
+          retention-days: 30

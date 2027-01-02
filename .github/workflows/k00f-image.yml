@@ -2,8 +2,6 @@
 # the initramfs debug shell (screen, USB network and serial), no microSD needed.
 name: K00F test image
 on:
-  push:
-    branches: [ci/asus-k00f]
   workflow_dispatch:
 permissions:
   contents: read

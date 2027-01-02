@@ -1,9 +1,6 @@
 # Fork only, not for upstream: compiles the Asus K00F kernel and device tree.
 name: K00F kernel
 on:
-  push:
-    branches: [ci/asus-k00f]
-    paths: ["devices/asus-k00f/kernel/**", "devices/asus-k00f/linux-asus-k00f/**"]
   workflow_dispatch:
 permissions:
   contents: read
