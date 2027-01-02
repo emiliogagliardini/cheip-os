@@ -60,7 +60,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: |
           cp -r shell/vendor/i-slint-backend-linuxkms-1.19.1 "$RUNNER_TEMP/k" && cd "$RUNNER_TEMP/k"
-          cargo test --no-default-features --features renderer-software,libinput,noseat cursor_frames || cargo test --no-default-features --features renderer-software cursor_frames
+          printf '\n[dev-dependencies.slint]\nversion = "=1.19.1"\ndefault-features = false\nfeatures = ["std", "compat-1-2", "renderer-software"]\n\n[workspace]\n' >> Cargo.toml
+          cargo test --no-default-features --features renderer-software cursor_frames
   image:
     needs: shell
     if: ${{ !cancelled() && (needs.shell.result == 'success' || inputs.shell_run) }}
