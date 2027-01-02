@@ -4,7 +4,7 @@ What: a small driver for the rear camera of the Asus K00F: one size (1600x1200),
 automatic exposure and white balance done by the sensor.
 Why: no driver in mainline and no public datasheet. The register values come
 from the GPL driver in the Asus kernel sources.
-How tested: the sensor answers on the K00F (chip ID 1b). No picture yet.
+How tested: on an Asus K00F, sharp 1600x1200 pictures indoors at night.
 
 diff --git a/drivers/media/i2c/Kconfig b/drivers/media/i2c/Kconfig
 index cdd7ba5..24097c5 100644
@@ -69,7 +69,7 @@ index 0000000..7c20602
 +
 +#define ST25A_WIDTH		1600
 +#define ST25A_HEIGHT		1200
-+#define ST25A_CODE		MEDIA_BUS_FMT_YUYV8_2X8
++#define ST25A_CODE		MEDIA_BUS_FMT_UYVY8_2X8
 +
 +/* register 0x00 selects the bank, in every bank */
 +#define ST25A_REG_BANK		0x00
