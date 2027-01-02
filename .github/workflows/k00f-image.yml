@@ -3,10 +3,19 @@
 name: K00F test image
 on:
   workflow_dispatch:
+    inputs:
+      system:
+        description: The whole Cheip OS in place of the debug image
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
+  system:
+    if: inputs.system
+    uses: ./.github/workflows/k00f-system.yml
   image:
+    if: ${{ !inputs.system }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:

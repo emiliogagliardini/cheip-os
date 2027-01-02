@@ -1,12 +1,10 @@
 # Fork only, not for upstream: the whole Cheip OS for the Asus K00F, as an
-# image for a microSD plus the boot image for the recovery partition. Starts
-# when this file changes, or by hand.
+# image for a microSD plus the boot image for the recovery partition. Started
+# by k00f-image.yml (input: system).
 name: K00F system image
 on:
   workflow_dispatch:
-  push:
-    branches: [ci/asus-k00f]
-    paths: [.github/workflows/k00f-system.yml]
+  workflow_call:
 permissions:
   contents: read
 env:
