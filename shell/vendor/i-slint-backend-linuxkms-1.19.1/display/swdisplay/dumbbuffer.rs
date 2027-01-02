@@ -24,6 +24,9 @@ pub struct DumbBufferDisplay {
     damage: RefCell<Vec<drm::control::ClipRect>>,
     /// The buffer is on screen and DIRTYFB works: render in place
     single: std::cell::Cell<bool>,
+    /// Three buffers: a frame that takes a little longer than one refresh does
+    /// not wait for the next one before the following frame starts
+    triple: bool,
 }
 
 impl DumbBufferDisplay {
@@ -73,6 +76,7 @@ impl DumbBufferDisplay {
             in_flight_buffer,
             damage: RefCell::new(Vec::new()),
             single: std::cell::Cell::new(false),
+            triple: super::triple_wanted(),
         }))
     }
 }
@@ -90,8 +94,11 @@ impl super::SoftwareBufferDisplay for DumbBufferDisplay {
             drm::buffer::DrmFourcc,
         ) -> Result<(), PlatformError>,
     ) -> Result<(), PlatformError> {
-        // The back buffer was on screen until the last flip landed
-        self.drm_output.wait_for_page_flip();
+        // The back buffer was on screen until the last flip landed; with three
+        // buffers it left the screen one flip earlier
+        if !self.triple {
+            self.drm_output.wait_for_page_flip();
+        }
         let mut back_buffer = if self.single.get() { self.front_buffer.borrow_mut() } else { self.back_buffer.borrow_mut() };
         let age = back_buffer.age;
         let format = back_buffer.format;
@@ -166,11 +173,16 @@ impl crate::display::Presenter for DumbBufferDisplay {
         self.drm_output.wait_for_page_flip();
 
         self.back_buffer.swap(&self.front_buffer);
+        if self.triple {
+            // the frame on screen stays there until this flip lands; the one
+            // before it is free
+            self.back_buffer.swap(&self.in_flight_buffer);
+        }
         self.front_buffer.borrow_mut().age = 1;
-        {
-            let mut back = self.back_buffer.borrow_mut();
-            if back.age != 0 {
-                back.age += 1;
+        for buffer in [&self.back_buffer, &self.in_flight_buffer] {
+            let mut buffer = buffer.borrow_mut();
+            if buffer.age != 0 {
+                buffer.age = buffer.age.saturating_add(1);
             }
         }
 

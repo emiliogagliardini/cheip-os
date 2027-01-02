@@ -18,8 +18,8 @@ const SIZE: PhysicalWindowSize = PhysicalWindowSize::new(160, 120);
 const PADDING: usize = 16;
 
 struct MemoryDisplay {
-    buffers: RefCell<[Vec<u8>; 2]>,
-    initialized: Cell<[bool; 2]>,
+    buffers: RefCell<Vec<Vec<u8>>>,
+    initialized: Cell<[bool; 3]>,
     index: Cell<usize>,
     format: drm::buffer::DrmFourcc,
     swapped: bool,
@@ -37,7 +37,7 @@ impl MemoryDisplay {
 
     fn advance(&self) {
         if self.swapped {
-            self.index.set(1 - self.index.get());
+            self.index.set((self.index.get() + 1) % self.buffers.borrow().len());
         }
     }
 }
@@ -60,7 +60,7 @@ impl SoftwareBufferDisplay for MemoryDisplay {
         let age = if self.full_repaint.get() || !initialized[index] {
             0
         } else if self.swapped {
-            2
+            self.buffers.borrow().len() as u8
         } else {
             1
         };
@@ -142,6 +142,16 @@ fn buffer_offset(
 }
 
 fn cursor_frames(rotation: RenderingRotation, format: drm::buffer::DrmFourcc, swapped: bool) {
+    cursor_frames_with(rotation, format, swapped, 2, false);
+}
+
+fn cursor_frames_with(
+    rotation: RenderingRotation,
+    format: drm::buffer::DrmFourcc,
+    swapped: bool,
+    count: usize,
+    shadow: bool,
+) {
     let bpp = if format == drm::buffer::DrmFourcc::Rgb565 { 2 } else { 4 };
     let row_bytes = SIZE.width as usize * bpp + PADDING;
     #[expect(
@@ -149,8 +159,8 @@ fn cursor_frames(rotation: RenderingRotation, format: drm::buffer::DrmFourcc, sw
         reason = "The display API uses Arc on the render thread."
     )]
     let display = Arc::new(MemoryDisplay {
-        buffers: RefCell::new(std::array::from_fn(|_| vec![0; row_bytes * SIZE.height as usize])),
-        initialized: Cell::new([false; 2]),
+        buffers: RefCell::new(vec![vec![0; row_bytes * SIZE.height as usize]; count]),
+        initialized: Cell::new([false; 3]),
         index: Cell::new(0),
         format,
         swapped,
@@ -161,6 +171,7 @@ fn cursor_frames(rotation: RenderingRotation, format: drm::buffer::DrmFourcc, sw
         display: display.clone(),
         presenter: display.clone(),
         size: SIZE,
+        shadow: shadow.then(Default::default),
     };
     let adapter = FullscreenWindowAdapter::new(Box::new(renderer), rotation).unwrap();
     i_slint_core::platform::set_platform(Box::new(MemoryPlatform { adapter: adapter.clone() }))
@@ -226,7 +237,7 @@ fn cursor_frames(rotation: RenderingRotation, format: drm::buffer::DrmFourcc, sw
             "cursor drawn outside its bounds, scale {scale}"
         );
         display.full_repaint.set(false);
-        display.initialized.set([false; 2]);
+        display.initialized.set([false; 3]);
         adapter
             .renderer()
             .mark_dirty_region(LogicalRect::from_size(euclid::size2(160., 160.)).into());
@@ -267,4 +278,24 @@ fn rotated_180_argb_cursor_frames() {
 #[test]
 fn rotated_270_xrgb_cursor_frames() {
     cursor_frames(RenderingRotation::Rotate270, drm::buffer::DrmFourcc::Xrgb8888, true);
+}
+
+#[test]
+fn shadow_three_buffers_cursor_frames() {
+    cursor_frames_with(RenderingRotation::NoRotation, drm::buffer::DrmFourcc::Xrgb8888, true, 3, true);
+}
+
+#[test]
+fn shadow_three_buffers_rotated_90_cursor_frames() {
+    cursor_frames_with(RenderingRotation::Rotate90, drm::buffer::DrmFourcc::Xrgb8888, true, 3, true);
+}
+
+#[test]
+fn shadow_three_buffers_rotated_270_rgb565_cursor_frames() {
+    cursor_frames_with(RenderingRotation::Rotate270, drm::buffer::DrmFourcc::Rgb565, true, 3, true);
+}
+
+#[test]
+fn shadow_two_buffers_rotated_180_cursor_frames() {
+    cursor_frames_with(RenderingRotation::Rotate180, drm::buffer::DrmFourcc::Argb8888, true, 2, true);
 }

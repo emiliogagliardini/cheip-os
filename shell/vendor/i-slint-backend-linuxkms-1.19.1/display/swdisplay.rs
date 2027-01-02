@@ -30,6 +30,16 @@ pub trait SoftwareBufferDisplay {
     fn set_damage(&self, _rects: &[(i32, i32, i32, i32)]) {}
 }
 
+/// Cheip OS: draw in ordinary memory and copy to the screen's buffers, which
+/// are then three (with SLINT_DRM_FLIP=1). CHEIP_SW_SHADOW=1, or 2 to keep two
+pub(crate) fn shadow_wanted() -> bool {
+    std::env::var("CHEIP_SW_SHADOW").is_ok_and(|v| v == "1" || v == "2")
+}
+
+fn triple_wanted() -> bool {
+    std::env::var("CHEIP_SW_SHADOW").is_ok_and(|v| v == "1") && std::env::var_os("SLINT_DRM_FLIP").is_some()
+}
+
 mod dumbbuffer;
 mod linuxfb;
 
